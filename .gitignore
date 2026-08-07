@@ -1,0 +1,26 @@
+# Секреты — никогда в git
+.env
+.env.*
+!.env.example
+
+# Сборка
+/bin/
+/dist/
+astrologya
+
+# Go
+*.test
+*.out
+coverage.*
+vendor/
+
+# Данные и артефакты рантайма
+/data/
+/tmp/
+*.pdf
+*.log
+
+# ОС и редакторы
+.DS_Store
+.idea/
+.vscode/
