@@ -2,6 +2,7 @@ package astro
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -31,12 +32,25 @@ type BodyPos struct {
 // состояние и сериализует вызовы внутренним мьютексом, поэтому экземпляр
 // должен быть один на процесс, а расчёты идти из одной горутины.
 type Ephemeris struct {
-	mu sync.Mutex
+	mu       sync.Mutex
+	ephePath string
 }
 
 func NewEphemeris(ephePath string) *Ephemeris {
-	swe.SetEphePath([]byte(ephePath))
-	return &Ephemeris{}
+	e := &Ephemeris{ephePath: ephePath}
+	e.setPath()
+	return e
+}
+
+// setPath задаёт каталог с файлами эфемерид. Нуль в конце обязателен:
+// swephgo передаёт срез в C как есть, а swe_set_ephe_path читает его как
+// строку.
+//
+// Вызывать эту функцию перед каждым расчётом нельзя: внутри она делает
+// swi_close_keep_topo_etc() — закрывает все открытые файлы и сбрасывает
+// загруженные данные планет.
+func (e *Ephemeris) setPath() {
+	swe.SetEphePath([]byte(e.ephePath + "\x00"))
 }
 
 func (e *Ephemeris) Close() {
@@ -70,10 +84,10 @@ func (e *Ephemeris) Position(t time.Time, b Body) (BodyPos, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	xx := make([]float64, 6)
-	serr := make([]byte, 256)
-	if rc := swe.CalcUt(JulianDay(t), ipl, calcFlags, xx, serr); rc < 0 {
-		return BodyPos{}, fmt.Errorf("astro: calc %s: %s", b, cstring(serr))
+	xx, err := e.calc(t, ipl)
+	if err != nil {
+		return BodyPos{}, fmt.Errorf("astro: calc %s at %s: %w",
+			b, t.UTC().Format(time.RFC3339), err)
 	}
 
 	lon := Norm360(xx[0])
@@ -85,6 +99,40 @@ func (e *Ephemeris) Position(t time.Time, b Body) (BodyPos, error) {
 		Speed:      xx[3],
 		Retrograde: xx[3] < 0,
 	}, nil
+}
+
+// calc вызывает swe_calc_ut и при неудаче один раз восстанавливает путь к
+// эфемеридам, после чего повторяет расчёт.
+//
+// Swiss Ephemeris держит всё состояние в глобальной структуре swed. В ходе
+// длинных серий расчётов по разным телам путь в ней иногда сбрасывается на
+// зашитый по умолчанию — тогда тела без запасного аналитического режима
+// (Хирон, Лилит) перестают считаться с ошибкой «file not found», хотя файл
+// на месте. Планеты этого не показывают: для них библиотека молча
+// откатывается на встроенную теорию Мошье.
+//
+// Точную причину сброса найти в исходниках библиотеки не удалось, поэтому
+// лечим следствие: повторная установка пути переинициализирует swed и
+// заново открывает файлы. Стоимость платится только на пути ошибки.
+func (e *Ephemeris) calc(t time.Time, ipl int) ([]float64, error) {
+	jd := JulianDay(t)
+
+	for attempt := 0; attempt < 2; attempt++ {
+		xx := make([]float64, 6)
+		// AS_MAXCH в библиотеке равен 256; берём вдвое больше, чтобы
+		// длинное сообщение об ошибке не задело соседнюю память.
+		serr := make([]byte, 512)
+
+		if rc := swe.CalcUt(jd, ipl, calcFlags, xx, serr); rc >= 0 {
+			return xx, nil
+		} else if attempt == 0 {
+			e.setPath()
+			continue
+		} else {
+			return nil, errors.New(cstring(serr))
+		}
+	}
+	return nil, errors.New("unreachable")
 }
 
 func (e *Ephemeris) Positions(t time.Time, bodies ...Body) ([]BodyPos, error) {
