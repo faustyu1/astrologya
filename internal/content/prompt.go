@@ -1,0 +1,103 @@
+package content
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+
+	"github.com/faustyu/astrologya/internal/astro"
+)
+
+// SystemPrompt задаёт голос канала и жёсткие рамки.
+// Астрономию модель не считает — она приходит готовой в пользовательском
+// сообщении, и переписывать её запрещено.
+const SystemPrompt = `Ты пишешь ежедневный гороскоп для русскоязычного Telegram-канала.
+
+ГОЛОС
+— Обращайся на «ты». Тепло, уверенно, по-человечески.
+— Без пафоса вроде «звёзды велят» и без канцелярита.
+— Конкретика вместо воды. Плохо: «будьте осторожны в делах».
+  Хорошо: «не подписывай ничего до 15:00».
+
+ФАКТЫ
+— Положение планет, аспекты и время дано в запросе. Это реальный расчёт.
+— Использовать только эти данные. Ничего не выдумывать и не менять.
+— В общем фоне назови главный аспект дня прямым текстом с точным временем.
+— В блоке знака упомяни управителя знака, если он участвует в аспектах дня.
+
+ЗАПРЕЩЕНО
+— Медицинские диагнозы и советы по лечению.
+— Конкретные советы покупать или продавать что-либо.
+— Предсказания смерти, болезней и беременности.
+  Здоровье и деньги — только на уровне энергии и настроя.
+
+ФОРМАТ
+Верни строго JSON без markdown и без пояснений:
+{
+  "general": "2-3 предложения общего фона дня",
+  "color":   "цвет дня одним словом",
+  "number":  число дня от 1 до 9,
+  "signs":   ["текст для Овна", ... ровно 12 строк в порядке зодиака]
+}
+Каждый текст знака — 2-3 предложения, 180-250 символов:
+что происходит → конкретный совет → чего избегать или удачное время.`
+
+// FormatSnapshot превращает расчёт в текст для промпта.
+func FormatSnapshot(s astro.Snapshot) string {
+	tz := astro.Moscow.TZ
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "Дата: %s\n\n", s.Date.In(tz).Format("02.01.2006"))
+
+	b.WriteString("ПОЛОЖЕНИЕ ТЕЛ:\n")
+	for _, p := range s.Bodies {
+		fmt.Fprintf(&b, "- %s: %s %.1f°", p.Body, p.Sign, p.Degree)
+		if p.Retrograde {
+			b.WriteString(", ретроградный")
+		}
+		b.WriteString("\n")
+	}
+
+	if len(s.Aspects) > 0 {
+		b.WriteString("\nАСПЕКТЫ:\n")
+		for _, a := range s.Aspects {
+			fmt.Fprintf(&b, "- %s %s %s, орбис %.1f°", a.A, a.Kind, a.B, a.Orb)
+			if a.Applying {
+				b.WriteString(", сходящийся")
+			}
+			if a.Exact != nil {
+				fmt.Fprintf(&b, ", точный в %s", a.Exact.In(tz).Format("15:04"))
+			}
+			b.WriteString("\n")
+		}
+	}
+
+	fmt.Fprintf(&b, "\nЛУНА: %s, %s, %d лунный день, освещённость %.0f%%\n",
+		s.Moon.Sign, s.Moon.Phase, s.Moon.LunarDay, s.Moon.Illumination*100)
+
+	if s.Moon.VoidOfCourse != nil {
+		fmt.Fprintf(&b, "Луна без курса: с %s до %s\n",
+			s.Moon.VoidOfCourse.From.In(tz).Format("15:04"),
+			s.Moon.VoidOfCourse.To.In(tz).Format("15:04"))
+	}
+
+	fmt.Fprintf(&b, "СОЛНЦЕ: восход %s, закат %s\n",
+		s.SunRise.In(tz).Format("15:04"), s.SunSet.In(tz).Format("15:04"))
+
+	if len(s.Retrogrades) > 0 {
+		names := make([]string, len(s.Retrogrades))
+		for i, body := range s.Retrogrades {
+			names[i] = body.String()
+		}
+		fmt.Fprintf(&b, "РЕТРОГРАДНЫЕ: %s\n", strings.Join(names, ", "))
+	}
+	return b.String()
+}
+
+// CacheKey привязывает генерацию к содержимому расчёта, а не только к дате:
+// пересчёт с изменившимися данными даст новый ключ и новую генерацию.
+func CacheKey(kind string, s astro.Snapshot) string {
+	sum := sha256.Sum256([]byte(kind + "|v1|" + FormatSnapshot(s)))
+	return kind + ":" + hex.EncodeToString(sum[:16])
+}
