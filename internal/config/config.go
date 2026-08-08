@@ -13,6 +13,7 @@ import (
 type Config struct {
 	TelegramBotToken     string
 	TelegramChannel      string
+	TelegramBotUsername  string
 	AdminTelegramID      int64
 	DatabaseURL          string
 	OpenRouterAPIKey     string
@@ -22,17 +23,24 @@ type Config struct {
 	PremiumEmoji         bool
 	SwePhePath           string
 	PostTimeDaily        string
+	PostTimeSky          string
+	PostTimeEvening      string
+	NASAAPIKey           string
 }
 
 func Load() (Config, error) {
 	c := Config{
-		TelegramBotToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
-		TelegramChannel:  os.Getenv("TELEGRAM_CHANNEL"),
-		DatabaseURL:      os.Getenv("DATABASE_URL"),
-		OpenRouterAPIKey: os.Getenv("OPENROUTER_API_KEY"),
-		PremiumEmoji:     envOr("PREMIUM_EMOJI", "on") == "on",
-		SwePhePath:       envOr("SWE_EPHE_PATH", "/ephe"),
-		PostTimeDaily:    envOr("POST_TIME_DAILY", "08:00"),
+		TelegramBotToken:    os.Getenv("TELEGRAM_BOT_TOKEN"),
+		TelegramChannel:     os.Getenv("TELEGRAM_CHANNEL"),
+		TelegramBotUsername: os.Getenv("TELEGRAM_BOT_USERNAME"),
+		DatabaseURL:         os.Getenv("DATABASE_URL"),
+		OpenRouterAPIKey:    os.Getenv("OPENROUTER_API_KEY"),
+		PremiumEmoji:        envOr("PREMIUM_EMOJI", "on") == "on",
+		SwePhePath:          envOr("SWE_EPHE_PATH", "/ephe"),
+		PostTimeDaily:       envOr("POST_TIME_DAILY", "08:00"),
+		PostTimeSky:         envOr("POST_TIME_SKY", "14:00"),
+		PostTimeEvening:     envOr("POST_TIME_EVENING", "20:00"),
+		NASAAPIKey:          os.Getenv("NASA_API_KEY"),
 	}
 
 	for _, m := range strings.Split(os.Getenv("OPENROUTER_MODELS"), ",") {

@@ -79,3 +79,50 @@ func TestLoadTimeoutDefaultAndOverride(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadSkyAndEveningDefaults(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
+	t.Setenv("TELEGRAM_CHANNEL", "@c")
+	t.Setenv("OPENROUTER_API_KEY", "k")
+	t.Setenv("OPENROUTER_MODELS", "m")
+	t.Setenv("DATABASE_URL", "postgres://x")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.PostTimeSky != "14:00" {
+		t.Errorf("sky time = %q, want default 14:00", c.PostTimeSky)
+	}
+	if c.PostTimeEvening != "20:00" {
+		t.Errorf("evening time = %q, want default 20:00", c.PostTimeEvening)
+	}
+	if c.NASAAPIKey != "" {
+		t.Errorf("NASA key = %q, want empty by default", c.NASAAPIKey)
+	}
+}
+
+func TestLoadSkyAndEveningOverride(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
+	t.Setenv("TELEGRAM_CHANNEL", "@c")
+	t.Setenv("OPENROUTER_API_KEY", "k")
+	t.Setenv("OPENROUTER_MODELS", "m")
+	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("POST_TIME_SKY", "13:30")
+	t.Setenv("POST_TIME_EVENING", "21:15")
+	t.Setenv("NASA_API_KEY", "nasa-key")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.PostTimeSky != "13:30" {
+		t.Errorf("sky time = %q, want 13:30", c.PostTimeSky)
+	}
+	if c.PostTimeEvening != "21:15" {
+		t.Errorf("evening time = %q, want 21:15", c.PostTimeEvening)
+	}
+	if c.NASAAPIKey != "nasa-key" {
+		t.Errorf("NASA key = %q, want nasa-key", c.NASAAPIKey)
+	}
+}
