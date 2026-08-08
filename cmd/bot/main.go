@@ -20,6 +20,7 @@ import (
 	"github.com/faustyu/astrologya/internal/render"
 	"github.com/faustyu/astrologya/internal/scheduler"
 	"github.com/faustyu/astrologya/internal/store"
+	"github.com/faustyu/astrologya/internal/tz"
 )
 
 func main() {
@@ -129,7 +130,9 @@ func run() error {
 
 	// Поллинг живёт отдельно от расписания: если приём сообщений упадёт,
 	// ежедневные посты всё равно выйдут.
-	handler := bot.NewHandler(tgBot, sender, cfg.TelegramChannel)
+	zones := tz.New()
+	fsm := bot.NewFSM(external.NewNominatimClient(nominatimUserAgent, nil), zones)
+	handler := bot.NewHandler(tgBot, sender, cfg.TelegramChannel, fsm, &birthStoreAdapter{store: st})
 	go func() {
 		if err := handler.Run(ctx); err != nil {
 			slog.Error("update polling stopped", "err", err)
@@ -149,6 +152,34 @@ func run() error {
 	defer cancel()
 	sch.Stop(shutdownCtx)
 	return nil
+}
+
+// nominatimUserAgent — обязательный заголовок User-Agent для Nominatim.
+const nominatimUserAgent = "astrologya-bot/1.0 (https://github.com/faustyu/astrologya)"
+
+// birthStoreAdapter связывает store.Birth и bot.BirthData.
+type birthStoreAdapter struct{ store *store.Store }
+
+func (a *birthStoreAdapter) CreateUser(ctx context.Context, tgID int64, username, firstName string) (int64, error) {
+	return a.store.CreateUser(ctx, tgID, username, firstName)
+}
+
+func (a *birthStoreAdapter) SaveBirth(ctx context.Context, userID int64, data bot.BirthData) (int64, error) {
+	b := store.Birth{
+		UserID:      userID,
+		BirthDate:   data.Date,
+		TimeUnknown: data.TimeUnknown,
+		BirthTime:   data.BirthTime,
+		PlaceName:   data.Place,
+		Lat:         data.Lat,
+		Lon:         data.Lon,
+		TZ:          data.TZ,
+	}
+	return a.store.SaveBirth(ctx, userID, b)
+}
+
+func (a *birthStoreAdapter) DeleteUser(ctx context.Context, tgID int64) error {
+	return a.store.DeleteUser(ctx, tgID)
 }
 
 // liveSkySources — боевая реализация SkySources поверх внешних клиентов.

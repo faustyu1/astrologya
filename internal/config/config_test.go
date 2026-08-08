@@ -86,6 +86,7 @@ func TestLoadSkyAndEveningDefaults(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "k")
 	t.Setenv("OPENROUTER_MODELS", "m")
 	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("NASA_API_KEY", "")
 
 	c, err := Load()
 	if err != nil {
