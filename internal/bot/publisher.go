@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -89,6 +90,16 @@ func (p *Publisher) publishDaily(ctx context.Context, day time.Time) error {
 	}
 
 	text, err := render.RenderDaily(snapshot, daily, p.emoji)
+	if errors.Is(err, render.ErrTooLong) {
+		// Модель написала больше, чем влезает в сообщение. Пропускать из-за
+		// этого день нельзя, а резервный текст короткий по построению.
+		p.alert(fmt.Sprintf("Текст на %s не влез в лимит Telegram (%v). Публикую резервный.",
+			day.Format("02.01.2006"), err))
+		slog.Warn("generated post too long; falling back to template", "err", err)
+
+		daily = content.FallbackContent(snapshot)
+		text, err = render.RenderDaily(snapshot, daily, p.emoji)
+	}
 	if err != nil {
 		p.alert(fmt.Sprintf("Рендер поста упал на %s: %v", day.Format("02.01.2006"), err))
 		return fmt.Errorf("bot: render: %w", err)

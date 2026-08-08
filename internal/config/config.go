@@ -5,6 +5,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/faustyu/astrologya/internal/llm"
 )
 
 type Config struct {
@@ -15,6 +18,7 @@ type Config struct {
 	OpenRouterAPIKey     string
 	OpenRouterModels     []string
 	OpenRouterDailyLimit int
+	LLMTimeout           time.Duration
 	PremiumEmoji         bool
 	SwePhePath           string
 	PostTimeDaily        string
@@ -42,6 +46,12 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("config: OPENROUTER_DAILY_LIMIT: %w", err)
 	}
 	c.OpenRouterDailyLimit = limit
+
+	timeout, err := time.ParseDuration(envOr("LLM_TIMEOUT", llm.DefaultTimeout.String()))
+	if err != nil {
+		return Config{}, fmt.Errorf("config: LLM_TIMEOUT: %w", err)
+	}
+	c.LLMTimeout = timeout
 
 	if v := os.Getenv("ADMIN_TELEGRAM_ID"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)

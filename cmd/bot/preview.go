@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -51,7 +52,18 @@ func preview(ctx context.Context) error {
 
 	key, models := os.Getenv("OPENROUTER_API_KEY"), os.Getenv("OPENROUTER_MODELS")
 	if key != "" && models != "" {
-		gen := content.NewGenerator(llm.NewClient(key, strings.Split(models, ","), nil))
+		timeout := llm.DefaultTimeout
+		if v := os.Getenv("LLM_TIMEOUT"); v != "" {
+			parsed, err := time.ParseDuration(v)
+			if err != nil {
+				return fmt.Errorf("LLM_TIMEOUT: %w", err)
+			}
+			timeout = parsed
+		}
+
+		fmt.Printf("\n… спрашиваю модель (%s), таймаут %s\n", models, timeout)
+		gen := content.NewGenerator(llm.NewClient(key, splitModels(models),
+			&http.Client{Timeout: timeout}))
 		generated, err := gen.Daily(ctx, snapshot)
 		if err != nil {
 			fmt.Printf("\n! модель недоступна (%v), показываю резервный текст\n", err)
@@ -75,4 +87,16 @@ func preview(ctx context.Context) error {
 
 func section(title string) {
 	fmt.Printf("\n===== %s =====\n", title)
+}
+
+// splitModels повторяет разбор списка моделей из config, который в этом
+// режиме не загружается.
+func splitModels(v string) []string {
+	var out []string
+	for _, m := range strings.Split(v, ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			out = append(out, m)
+		}
+	}
+	return out
 }

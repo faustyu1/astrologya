@@ -150,3 +150,43 @@ func TestPublishDailyFallsBackWhenLLMIsDead(t *testing.T) {
 		t.Error("an LLM failure must raise an admin alert")
 	}
 }
+
+type verboseCompleter struct{}
+
+func (verboseCompleter) Complete(context.Context, llm.Request) (llm.Response, error) {
+	// Ответ синтаксически верный, но длиннее лимита Telegram. Валидация в
+	// content такое бы отклонила, поэтому здесь клиент подменён целиком —
+	// проверяем именно защиту на стороне публикатора.
+	long := strings.Repeat("я", 700)
+	signs := make([]string, 12)
+	for i := range signs {
+		signs[i] = `"` + long + `"`
+	}
+	return llm.Response{
+		Content: json.RawMessage(`{"general":"фон","color":"с","number":1,"signs":[` +
+			strings.Join(signs, ",") + `]}`),
+		Model: "stub",
+	}, nil
+}
+
+func TestPublishDailyFallsBackWhenTextExceedsLimit(t *testing.T) {
+	sender := &fakeSender{}
+	var alerts []string
+	ephe := testEphemerisOrSkip(t)
+	p := NewPublisher(ephe, content.NewGenerator(verboseCompleter{}), render.NewEmojiRenderer(false),
+		sender, &fakeJobs{}, "@test_channel", func(msg string) { alerts = append(alerts, msg) })
+
+	date := time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC)
+	if err := p.PublishDaily(context.Background(), date); err != nil {
+		t.Fatalf("PublishDaily must not fail on an overlong text: %v", err)
+	}
+	if len(sender.sent) != 1 {
+		t.Fatalf("sent %d messages, want 1 — the day must not be skipped", len(sender.sent))
+	}
+	if n := len([]rune(sender.sent[0])); n > render.TelegramMessageLimit {
+		t.Errorf("published %d runes, over the limit", n)
+	}
+	if len(alerts) == 0 {
+		t.Error("an overlong generation must raise an admin alert")
+	}
+}

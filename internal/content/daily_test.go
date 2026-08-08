@@ -9,6 +9,7 @@ import (
 
 	"github.com/faustyu/astrologya/internal/astro"
 	"github.com/faustyu/astrologya/internal/llm"
+	"github.com/faustyu/astrologya/internal/render"
 )
 
 func testSnapshot() astro.Snapshot {
@@ -182,4 +183,51 @@ func TestFallbackContentIsUsableWithoutLLM(t *testing.T) {
 			t.Errorf("fallback sign %d is empty", i)
 		}
 	}
+}
+
+func TestDailyRejectsOverlongTexts(t *testing.T) {
+	long := strings.Repeat("я", maxSignRunes+1)
+	signs := make([]string, 12)
+	for i := range signs {
+		signs[i] = `"` + long + `"`
+	}
+	payload := `{"general":"фон","color":"с","number":1,"signs":[` +
+		strings.Join(signs, ",") + `]}`
+
+	g := NewGenerator(&stubCompleter{content: payload})
+	if _, err := g.Daily(context.Background(), testSnapshot()); err == nil {
+		t.Fatal("expected an error when a sign text exceeds the render budget")
+	}
+
+	// И то же для общего фона.
+	okSigns := make([]string, 12)
+	for i := range okSigns {
+		okSigns[i] = `"коротко"`
+	}
+	overGeneral := `{"general":"` + strings.Repeat("я", maxGeneralRunes+1) +
+		`","color":"с","number":1,"signs":[` + strings.Join(okSigns, ",") + `]}`
+
+	g = NewGenerator(&stubCompleter{content: overGeneral})
+	if _, err := g.Daily(context.Background(), testSnapshot()); err == nil {
+		t.Fatal("expected an error when general exceeds the render budget")
+	}
+}
+
+func TestLengthBudgetFitsTelegramLimit(t *testing.T) {
+	// Худший случай: все поля ровно по лимиту. Пост обязан влезть.
+	c := render.DailyContent{
+		General:     strings.Repeat("я", maxGeneralRunes),
+		ColorOfDay:  "серебристый",
+		NumberOfDay: 9,
+	}
+	for i := range c.Signs {
+		c.Signs[i] = strings.Repeat("я", maxSignRunes)
+	}
+
+	text, err := render.RenderDaily(testSnapshot(), c, render.NewEmojiRenderer(true))
+	if err != nil {
+		t.Fatalf("a payload at the declared budget must render: %v", err)
+	}
+	t.Logf("worst case renders to %d of %d runes",
+		len([]rune(text)), render.TelegramMessageLimit)
 }

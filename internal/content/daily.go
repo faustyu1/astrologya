@@ -27,6 +27,15 @@ type dailyPayload struct {
 // применяется после: иначе брак вроде тринадцати знаков всплывал бы уже
 // после того, как ответ принят, и ни повтора, ни перехода на следующую
 // модель не случилось бы.
+// Бюджет длины. Пост целиком должен влезть в 4096 символов Telegram, из
+// которых около 415 съедает разметка, эмодзи и подвал. Отсюда:
+// 12 × 260 + 400 + 415 ≈ 3935 — с запасом. Проверяем на входе, а не после
+// рендера: модель, увидев ошибку, сократит текст сама.
+const (
+	maxSignRunes    = 260
+	maxGeneralRunes = 400
+)
+
 func validateDaily(raw json.RawMessage) error {
 	var p dailyPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -38,9 +47,16 @@ func validateDaily(raw json.RawMessage) error {
 	if p.General == "" {
 		return fmt.Errorf("пустое поле general")
 	}
+	if n := len([]rune(p.General)); n > maxGeneralRunes {
+		return fmt.Errorf("general длиной %d символов, максимум %d", n, maxGeneralRunes)
+	}
 	for i, text := range p.Signs {
 		if text == "" {
 			return fmt.Errorf("пустой текст у знака №%d", i+1)
+		}
+		if n := len([]rune(text)); n > maxSignRunes {
+			return fmt.Errorf("знак №%d длиной %d символов, максимум %d",
+				i+1, n, maxSignRunes)
 		}
 	}
 	return nil

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -74,7 +75,8 @@ func run() error {
 	}
 
 	guard := llm.NewGuard(
-		llm.NewClient(cfg.OpenRouterAPIKey, cfg.OpenRouterModels, nil),
+		llm.NewClient(cfg.OpenRouterAPIKey, cfg.OpenRouterModels,
+			&http.Client{Timeout: cfg.LLMTimeout}),
 		st, cfg.OpenRouterDailyLimit, llm.MinInterval,
 	)
 

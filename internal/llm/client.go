@@ -14,6 +14,11 @@ import (
 
 const defaultBaseURL = "https://openrouter.ai/api/v1"
 
+// DefaultTimeout рассчитан на медленные бесплатные модели: крупные из них
+// отдают ответ на двенадцать знаков минутами. Пост генерируется заранее по
+// расписанию, поэтому долгое ожидание здесь никому не мешает.
+const DefaultTimeout = 5 * time.Minute
+
 type Request struct {
 	System   string
 	User     string
@@ -42,7 +47,7 @@ type Client struct {
 
 func NewClient(apiKey string, models []string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 120 * time.Second}
+		httpClient = &http.Client{Timeout: DefaultTimeout}
 	}
 	return &Client{apiKey: apiKey, models: models, http: httpClient, baseURL: defaultBaseURL}
 }
