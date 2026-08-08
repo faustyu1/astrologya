@@ -11,7 +11,7 @@ FROM swe AS dev
 WORKDIR /app
 ENV CGO_ENABLED=1 \
     CGO_CFLAGS=-I/swe \
-    CGO_LDFLAGS=-L/swe \
+    CGO_LDFLAGS="-L/swe -lm" \
     SWE_EPHE_PATH=/ephe \
     TZ=Europe/Moscow
 COPY go.mod go.sum ./

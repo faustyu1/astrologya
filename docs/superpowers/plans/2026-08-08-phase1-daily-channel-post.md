@@ -15,6 +15,7 @@
 - Go 1.26+, модуль `github.com/faustyu/astrologya`.
 - Проверенные версии зависимостей: `mshafiee/swephgo` v1.1.0, `mymmrac/telego` v1.11.1. В telego v1.11.1 методы принимают контекст первым аргументом: `bot.SendMessage(ctx, params)`. При другой версии сигнатуры сверить по `go doc`.
 - `CGO_ENABLED=1` обязателен. Сборка и тесты выполняются **только внутри Docker**: `docker compose run --rm dev go test ./...`. На хосте `go test` не запускается — libswe там нет.
+- `libswe.a` использует математику из libm, которая в Debian отдельная библиотека. Без `-lm` в `CGO_LDFLAGS` линковка падает на `undefined reference to 'sin'`. На macOS этого не видно — там libm часть системной библиотеки.
 - Эфемериды: флаги `swe.SeflgSwieph | swe.SeflgSpeed`, путь к файлам из `SWE_EPHE_PATH`. Файлы `sepl_18.se1`, `semo_18.se1`, `seas_18.se1`.
 - Вызовы `swephgo` сериализуются мьютексом внутри библиотеки — весь расчёт идёт в одной горутине, параллельных вызовов `Ephemeris` не делать.
 - Зодиак тропический, дома Placidus (`int('P')`), опорная точка канала — Москва: широта `55.7558`, долгота `37.6173`, высота `144`, таймзона `Europe/Moscow`.
@@ -111,7 +112,7 @@ FROM swe AS dev
 WORKDIR /app
 ENV CGO_ENABLED=1 \
     CGO_CFLAGS=-I/swe \
-    CGO_LDFLAGS=-L/swe \
+    CGO_LDFLAGS="-L/swe -lm" \
     SWE_EPHE_PATH=/ephe \
     TZ=Europe/Moscow
 COPY go.mod go.sum ./
