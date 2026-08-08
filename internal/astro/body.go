@@ -38,6 +38,17 @@ func (b Body) String() string {
 	return bodyNames[b]
 }
 
+// IsFast отмечает светила и личные планеты — те, что заметно смещаются за
+// сутки. Их аспекты и составляют событие дня. Аспекты между дальними
+// телами держатся неделями и месяцами, поэтому новостью суток не являются.
+func (b Body) IsFast() bool {
+	switch b {
+	case Sun, Moon, Mercury, Venus, Mars:
+		return true
+	}
+	return false
+}
+
 type Sign int
 
 const (

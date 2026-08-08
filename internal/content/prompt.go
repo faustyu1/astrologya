@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/faustyu/astrologya/internal/astro"
 )
@@ -23,7 +25,9 @@ const SystemPrompt = `Ты пишешь ежедневный гороскоп д
 ФАКТЫ
 — Положение планет, аспекты и время дано в запросе. Это реальный расчёт.
 — Использовать только эти данные. Ничего не выдумывать и не менять.
-— В общем фоне назови главный аспект дня прямым текстом с точным временем.
+— Главное событие суток бери из раздела «ТОЧНЫЕ АСПЕКТЫ СЕГОДНЯ» и назови
+  его в общем фоне прямым текстом с точным временем.
+— Раздел «ФОН» — это настроение дня, а не новость. Событием его не подавай.
 — В блоке знака упомяни управителя знака, если он участвует в аспектах дня.
 
 ЗАПРЕЩЕНО
@@ -59,17 +63,18 @@ func FormatSnapshot(s astro.Snapshot) string {
 		b.WriteString("\n")
 	}
 
-	if len(s.Aspects) > 0 {
-		b.WriteString("\nАСПЕКТЫ:\n")
-		for _, a := range s.Aspects {
-			fmt.Fprintf(&b, "- %s %s %s, орбис %.1f°", a.A, a.Kind, a.B, a.Orb)
-			if a.Applying {
-				b.WriteString(", сходящийся")
-			}
-			if a.Exact != nil {
-				fmt.Fprintf(&b, ", точный в %s", a.Exact.In(tz).Format("15:04"))
-			}
-			b.WriteString("\n")
+	exact, background := splitAspects(s.Aspects)
+
+	if len(exact) > 0 {
+		b.WriteString("\nТОЧНЫЕ АСПЕКТЫ СЕГОДНЯ (главные события суток):\n")
+		for _, a := range exact {
+			writeAspect(&b, a, tz)
+		}
+	}
+	if len(background) > 0 {
+		b.WriteString("\nФОН (действует весь день, событием не является):\n")
+		for _, a := range background {
+			writeAspect(&b, a, tz)
 		}
 	}
 
@@ -93,6 +98,55 @@ func FormatSnapshot(s astro.Snapshot) string {
 		fmt.Fprintf(&b, "РЕТРОГРАДНЫЕ: %s\n", strings.Join(names, ", "))
 	}
 	return b.String()
+}
+
+// splitAspects делит аспекты на события суток и постоянный фон, отбрасывая
+// то, что не относится ни к тому, ни к другому.
+//
+// Аспект между дальними планетами держится месяцами: «Нептун секстиль
+// Плутон, орбис 0.1°» верен, но новостью дня не является, а модель, увидев
+// самый точный орбис в списке, охотно сделает его главным событием. Такие
+// аспекты уходят из промпта — кроме случая, когда они становятся точными
+// именно сегодня: это как раз редкое и заметное событие.
+//
+// Внутри каждой группы сортировка от самого точного к самому широкому,
+// чтобы главное было сверху.
+func splitAspects(as []astro.Aspect) (exact, background []astro.Aspect) {
+	for _, a := range as {
+		switch {
+		case a.Exact != nil:
+			exact = append(exact, a)
+		case a.A.IsFast() || a.B.IsFast():
+			background = append(background, a)
+		}
+	}
+
+	byOrb := func(x, y astro.Aspect) int {
+		switch {
+		case x.Orb < y.Orb:
+			return -1
+		case x.Orb > y.Orb:
+			return 1
+		default:
+			return 0
+		}
+	}
+	slices.SortStableFunc(exact, func(x, y astro.Aspect) int {
+		return x.Exact.Compare(*y.Exact)
+	})
+	slices.SortStableFunc(background, byOrb)
+	return exact, background
+}
+
+func writeAspect(b *strings.Builder, a astro.Aspect, tz *time.Location) {
+	fmt.Fprintf(b, "- %s %s %s, орбис %.1f°", a.A, a.Kind, a.B, a.Orb)
+	if a.Applying {
+		b.WriteString(", сходящийся")
+	}
+	if a.Exact != nil {
+		fmt.Fprintf(b, ", точный в %s", a.Exact.In(tz).Format("15:04"))
+	}
+	b.WriteString("\n")
 }
 
 // CacheKey привязывает генерацию к содержимому расчёта, а не только к дате:

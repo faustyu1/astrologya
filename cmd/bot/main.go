@@ -28,13 +28,19 @@ func main() {
 }
 
 func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// Сухой прогон печатает пост в консоль и не трогает ни Telegram, ни базу,
+	// поэтому проверяется до загрузки конфига — токен для него не нужен.
+	if os.Getenv("PREVIEW") == "1" {
+		return preview(ctx)
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	st, err := store.New(ctx, cfg.DatabaseURL)
 	if err != nil {

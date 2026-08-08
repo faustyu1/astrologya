@@ -44,6 +44,63 @@ func TestFormatSnapshotStatesRealFacts(t *testing.T) {
 	}
 }
 
+func TestFormatSnapshotDropsSlowBackgroundAspects(t *testing.T) {
+	s := testSnapshot()
+	// Нептун секстиль Плутон держится месяцами: это не событие суток.
+	s.Aspects = append(s.Aspects, astro.Aspect{
+		A: astro.Neptune, B: astro.Pluto, Kind: astro.Sextile, Orb: 0.1,
+	})
+
+	got := FormatSnapshot(s)
+	if strings.Contains(got, "Нептун секстиль Плутон") {
+		t.Errorf("a slow outer-planet aspect must not reach the prompt:\n%s", got)
+	}
+}
+
+func TestFormatSnapshotKeepsSlowAspectWhenExactToday(t *testing.T) {
+	s := testSnapshot()
+	exact := s.Date.Add(15 * time.Hour)
+	s.Aspects = append(s.Aspects, astro.Aspect{
+		A: astro.Jupiter, B: astro.Saturn, Kind: astro.Trine, Orb: 0.0, Exact: &exact,
+	})
+
+	got := FormatSnapshot(s)
+	if !strings.Contains(got, "Юпитер трин Сатурн") {
+		t.Errorf("an outer-planet aspect exact today is the day's event and must be kept:\n%s", got)
+	}
+}
+
+func TestFormatSnapshotSeparatesExactAspectsFromBackground(t *testing.T) {
+	s := testSnapshot()
+	// В testSnapshot есть Луна квадрат Сатурн, точный в 14:20.
+	s.Aspects = append(s.Aspects, astro.Aspect{
+		A: astro.Venus, B: astro.Mars, Kind: astro.Square, Orb: 3.6,
+	})
+
+	got := FormatSnapshot(s)
+
+	exactIdx := strings.Index(got, "ТОЧНЫЕ АСПЕКТЫ СЕГОДНЯ")
+	bgIdx := strings.Index(got, "ФОН")
+	if exactIdx < 0 {
+		t.Fatalf("missing the exact-aspects section:\n%s", got)
+	}
+	if bgIdx < 0 {
+		t.Fatalf("missing the background section:\n%s", got)
+	}
+	if exactIdx > bgIdx {
+		t.Error("the day's exact aspects must come before the background")
+	}
+
+	moonIdx := strings.Index(got, "Луна квадрат Сатурн")
+	venusIdx := strings.Index(got, "Венера квадрат Марс")
+	if moonIdx < exactIdx || moonIdx > bgIdx {
+		t.Error("Moon square Saturn is exact today and belongs to the exact section")
+	}
+	if venusIdx < bgIdx {
+		t.Error("Venus square Mars has no exact time and belongs to the background")
+	}
+}
+
 func TestCacheKeyIsStableAndSnapshotDependent(t *testing.T) {
 	s := testSnapshot()
 	if CacheKey("daily", s) != CacheKey("daily", s) {
