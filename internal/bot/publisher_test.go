@@ -1,0 +1,152 @@
+package bot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/faustyu/astrologya/internal/astro"
+	"github.com/faustyu/astrologya/internal/content"
+	"github.com/faustyu/astrologya/internal/llm"
+	"github.com/faustyu/astrologya/internal/render"
+)
+
+type fakeSender struct {
+	sent   []string
+	fail   error
+	nextID int
+}
+
+func (f *fakeSender) SendHTML(_ context.Context, _ string, text string) (int, error) {
+	if f.fail != nil {
+		return 0, f.fail
+	}
+	f.sent = append(f.sent, text)
+	f.nextID++
+	return f.nextID, nil
+}
+
+type fakeJobs struct {
+	claimed map[string]bool
+	posts   int
+}
+
+func (j *fakeJobs) ClaimJob(_ context.Context, key, _ string, _ time.Time) (bool, error) {
+	if j.claimed == nil {
+		j.claimed = map[string]bool{}
+	}
+	if j.claimed[key] {
+		return false, nil
+	}
+	j.claimed[key] = true
+	return true, nil
+}
+
+func (j *fakeJobs) FinishJob(context.Context, string, error) error { return nil }
+
+func (j *fakeJobs) SavePost(context.Context, string, time.Time, int, int64) error {
+	j.posts++
+	return nil
+}
+
+type okCompleter struct{}
+
+func (okCompleter) Complete(context.Context, llm.Request) (llm.Response, error) {
+	signs := make([]string, 12)
+	for i := range signs {
+		signs[i] = `"короткий текст для знака"`
+	}
+	return llm.Response{
+		Content: json.RawMessage(`{"general":"фон дня","color":"индиго","number":7,"signs":[` +
+			strings.Join(signs, ",") + `]}`),
+		Model: "stub",
+	}, nil
+}
+
+type deadCompleter struct{}
+
+func (deadCompleter) Complete(context.Context, llm.Request) (llm.Response, error) {
+	return llm.Response{}, errors.New("all models failed")
+}
+
+func testEphemerisOrSkip(t *testing.T) *astro.Ephemeris {
+	t.Helper()
+	path := os.Getenv("SWE_EPHE_PATH")
+	if path == "" {
+		t.Skip("SWE_EPHE_PATH not set; run tests inside Docker")
+	}
+	e := astro.NewEphemeris(path)
+	t.Cleanup(e.Close)
+	return e
+}
+
+func newTestPublisher(t *testing.T, c llm.Completer, s Sender, j Jobs) *Publisher {
+	t.Helper()
+	ephe := testEphemerisOrSkip(t)
+	return NewPublisher(ephe, content.NewGenerator(c), render.NewEmojiRenderer(false), s, j,
+		"@test_channel", func(string) {})
+}
+
+func TestPublishDailySendsOnce(t *testing.T) {
+	sender := &fakeSender{}
+	jobs := &fakeJobs{}
+	p := newTestPublisher(t, okCompleter{}, sender, jobs)
+	date := time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC)
+
+	if err := p.PublishDaily(context.Background(), date); err != nil {
+		t.Fatalf("PublishDaily: %v", err)
+	}
+	if len(sender.sent) != 1 {
+		t.Fatalf("sent %d messages, want 1", len(sender.sent))
+	}
+	if !strings.Contains(sender.sent[0], "фон дня") {
+		t.Error("generated text is missing from the post")
+	}
+	if jobs.posts != 1 {
+		t.Errorf("saved %d posts, want 1", jobs.posts)
+	}
+}
+
+func TestPublishDailyIsIdempotent(t *testing.T) {
+	sender := &fakeSender{}
+	jobs := &fakeJobs{}
+	p := newTestPublisher(t, okCompleter{}, sender, jobs)
+	date := time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+
+	if err := p.PublishDaily(ctx, date); err != nil {
+		t.Fatalf("first PublishDaily: %v", err)
+	}
+	if err := p.PublishDaily(ctx, date); err != nil {
+		t.Fatalf("second PublishDaily: %v", err)
+	}
+	if len(sender.sent) != 1 {
+		t.Fatalf("sent %d messages, want exactly 1 — a restart must not repost", len(sender.sent))
+	}
+}
+
+func TestPublishDailyFallsBackWhenLLMIsDead(t *testing.T) {
+	sender := &fakeSender{}
+	var alerts []string
+	ephe := testEphemerisOrSkip(t)
+	p := NewPublisher(ephe, content.NewGenerator(deadCompleter{}), render.NewEmojiRenderer(false),
+		sender, &fakeJobs{}, "@test_channel", func(msg string) { alerts = append(alerts, msg) })
+
+	date := time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC)
+	if err := p.PublishDaily(context.Background(), date); err != nil {
+		t.Fatalf("PublishDaily must not fail when falling back: %v", err)
+	}
+	if len(sender.sent) != 1 {
+		t.Fatalf("sent %d messages, want 1 — the day must not be skipped", len(sender.sent))
+	}
+	if !strings.Contains(sender.sent[0], "лунный день") {
+		t.Error("fallback post must still carry the computed astronomy")
+	}
+	if len(alerts) == 0 {
+		t.Error("an LLM failure must raise an admin alert")
+	}
+}
