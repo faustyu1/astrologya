@@ -14,7 +14,7 @@ func TestSkyPromptCarriesEventAndKp(t *testing.T) {
 	g := NewGenerator(stub)
 	kp := &external.KpReading{Time: time.Now(), Value: 3.33}
 
-	got, err := g.Sky(context.Background(), testSnapshot(), kp)
+	got, err := g.Sky(context.Background(), testSnapshot(), nil, kp)
 	if err != nil {
 		t.Fatalf("Sky: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestSkyWithoutKp(t *testing.T) {
 	stub := &stubCompleter{content: `{"text":"Текст события."}`}
 	g := NewGenerator(stub)
 
-	got, err := g.Sky(context.Background(), testSnapshot(), nil)
+	got, err := g.Sky(context.Background(), testSnapshot(), nil, nil)
 	if err != nil {
 		t.Fatalf("Sky: %v", err)
 	}
@@ -53,13 +53,13 @@ func TestSkyWithoutKp(t *testing.T) {
 func TestSkyRejectsEmptyText(t *testing.T) {
 	g := NewGenerator(&stubCompleter{content: `{"text":""}`})
 
-	if _, err := g.Sky(context.Background(), testSnapshot(), nil); err == nil {
+	if _, err := g.Sky(context.Background(), testSnapshot(), nil, nil); err == nil {
 		t.Fatal("expected an error for empty text")
 	}
 }
 
 func TestFallbackSkyIsUsableWithoutLLM(t *testing.T) {
-	got := FallbackSky(testSnapshot(), nil)
+	got := FallbackSky(testSnapshot(), nil, nil)
 
 	if got.Title == "" {
 		t.Error("fallback must carry the event title")
@@ -73,7 +73,7 @@ func TestFallbackSkyIsUsableWithoutLLM(t *testing.T) {
 }
 
 func TestFallbackSkyWithKp(t *testing.T) {
-	got := FallbackSky(testSnapshot(), &external.KpReading{Value: 6})
+	got := FallbackSky(testSnapshot(), nil, &external.KpReading{Value: 6})
 
 	if got.Kp == nil || *got.Kp != 6 {
 		t.Errorf("kp = %v, want 6", got.Kp)

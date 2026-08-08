@@ -58,8 +58,9 @@ func validateSky(raw json.RawMessage) error {
 }
 
 // Sky генерирует текст поста sky: событие дня + Kp-индекс (если есть).
-// APOD в промпт не попадает — картинка это вложение, а не содержание.
-func (g *Generator) Sky(ctx context.Context, s astro.Snapshot, kp *external.KpReading) (render.SkyContent, error) {
+// APOD в промпт не попадает — картинка это вложение, а не содержание, но
+// ссылка на неё протаскивается в контент, чтобы публикатор знал как постить.
+func (g *Generator) Sky(ctx context.Context, s astro.Snapshot, apod *external.APOD, kp *external.KpReading) (render.SkyContent, error) {
 	ev := astro.EventOfDay(s)
 
 	prompt := FormatSnapshot(s)
@@ -86,25 +87,31 @@ func (g *Generator) Sky(ctx context.Context, s astro.Snapshot, kp *external.KpRe
 		return render.SkyContent{}, fmt.Errorf("content: decode sky payload: %w", err)
 	}
 
-	return buildSkyContent(s, p.Text, kp), nil
+	return buildSkyContent(s, p.Text, apod, kp), nil
 }
 
 // FallbackSky собирает пост без LLM: событие дня посчитано локально,
 // поэтому даже при отказе модели канал не молчит.
-func FallbackSky(s astro.Snapshot, kp *external.KpReading) render.SkyContent {
+func FallbackSky(s astro.Snapshot, apod *external.APOD, kp *external.KpReading) render.SkyContent {
 	ev := astro.EventOfDay(s)
 	text := ev.Description + " День, когда небо само задаёт ритм: " +
 		"успевай важное до вечера и не начинай больших дел на эмоциях."
-	return buildSkyContent(s, text, kp)
+	return buildSkyContent(s, text, apod, kp)
 }
 
 // buildSkyContent собирает готовый контент, заполняя опциональные поля.
-func buildSkyContent(s astro.Snapshot, text string, kp *external.KpReading) render.SkyContent {
+func buildSkyContent(s astro.Snapshot, text string, apod *external.APOD, kp *external.KpReading) render.SkyContent {
 	ev := astro.EventOfDay(s)
 
 	out := render.SkyContent{
 		Title: ev.Title,
 		Text:  text,
+	}
+	if apod != nil && apod.MediaType == "image" && apod.URL != "" {
+		out.Photo = &render.PhotoRef{
+			URL:    apod.URL,
+			Credit: "NASA · " + apod.Title,
+		}
 	}
 	if kp != nil {
 		v := kp.Value
