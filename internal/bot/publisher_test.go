@@ -16,9 +16,10 @@ import (
 )
 
 type fakeSender struct {
-	sent   []string
-	fail   error
-	nextID int
+	sent       []string
+	sentPhotos []string
+	fail       error
+	nextID     int
 }
 
 func (f *fakeSender) SendHTML(_ context.Context, _ string, text string) (int, error) {
@@ -26,6 +27,16 @@ func (f *fakeSender) SendHTML(_ context.Context, _ string, text string) (int, er
 		return 0, f.fail
 	}
 	f.sent = append(f.sent, text)
+	f.nextID++
+	return f.nextID, nil
+}
+
+func (f *fakeSender) SendPhoto(_ context.Context, _, caption, photoURL string) (int, error) {
+	if f.fail != nil {
+		return 0, f.fail
+	}
+	f.sentPhotos = append(f.sentPhotos, photoURL)
+	f.sent = append(f.sent, caption)
 	f.nextID++
 	return f.nextID, nil
 }
@@ -88,7 +99,7 @@ func newTestPublisher(t *testing.T, c llm.Completer, s Sender, j Jobs) *Publishe
 	t.Helper()
 	ephe := testEphemerisOrSkip(t)
 	return NewPublisher(ephe, content.NewGenerator(c), render.NewEmojiRenderer(false), s, j,
-		"@test_channel", func(string) {})
+		"@test_channel", func(string) {}, nil, "@test_bot")
 }
 
 func TestPublishDailySendsOnce(t *testing.T) {
@@ -134,7 +145,7 @@ func TestPublishDailyFallsBackWhenLLMIsDead(t *testing.T) {
 	var alerts []string
 	ephe := testEphemerisOrSkip(t)
 	p := NewPublisher(ephe, content.NewGenerator(deadCompleter{}), render.NewEmojiRenderer(false),
-		sender, &fakeJobs{}, "@test_channel", func(msg string) { alerts = append(alerts, msg) })
+		sender, &fakeJobs{}, "@test_channel", func(msg string) { alerts = append(alerts, msg) }, nil, "@test_bot")
 
 	date := time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC)
 	if err := p.PublishDaily(context.Background(), date); err != nil {
@@ -174,7 +185,7 @@ func TestPublishDailyFallsBackWhenTextExceedsLimit(t *testing.T) {
 	var alerts []string
 	ephe := testEphemerisOrSkip(t)
 	p := NewPublisher(ephe, content.NewGenerator(verboseCompleter{}), render.NewEmojiRenderer(false),
-		sender, &fakeJobs{}, "@test_channel", func(msg string) { alerts = append(alerts, msg) })
+		sender, &fakeJobs{}, "@test_channel", func(msg string) { alerts = append(alerts, msg) }, nil, "@test_bot")
 
 	date := time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC)
 	if err := p.PublishDaily(context.Background(), date); err != nil {
