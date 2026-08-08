@@ -25,6 +25,8 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /out/bot /app/bot
-COPY --from=swe /ephe /app/ephe
-ENV SWE_EPHE_PATH=/app/ephe TZ=Europe/Moscow
+# Тот же путь, что и в dev-образе: иначе SWE_EPHE_PATH из .env указывает
+# мимо файлов, и расчёт Хирона падает уже в бою.
+COPY --from=swe /ephe /ephe
+ENV SWE_EPHE_PATH=/ephe TZ=Europe/Moscow
 ENTRYPOINT ["/app/bot"]

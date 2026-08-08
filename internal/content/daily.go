@@ -23,6 +23,29 @@ type dailyPayload struct {
 	Signs   []string `json:"signs"`
 }
 
+// validateDaily проверяет ответ модели по смыслу. Передаётся в клиент, а не
+// применяется после: иначе брак вроде тринадцати знаков всплывал бы уже
+// после того, как ответ принят, и ни повтора, ни перехода на следующую
+// модель не случилось бы.
+func validateDaily(raw json.RawMessage) error {
+	var p dailyPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return fmt.Errorf("decode payload: %w", err)
+	}
+	if len(p.Signs) != 12 {
+		return fmt.Errorf("получено %d знаков, нужно ровно 12", len(p.Signs))
+	}
+	if p.General == "" {
+		return fmt.Errorf("пустое поле general")
+	}
+	for i, text := range p.Signs {
+		if text == "" {
+			return fmt.Errorf("пустой текст у знака №%d", i+1)
+		}
+	}
+	return nil
+}
+
 // Daily генерирует все 12 знаков одним вызовом модели — это один запрос
 // вместо двенадцати, что критично при суточной квоте.
 func (g *Generator) Daily(ctx context.Context, s astro.Snapshot) (render.DailyContent, error) {
@@ -30,20 +53,21 @@ func (g *Generator) Daily(ctx context.Context, s astro.Snapshot) (render.DailyCo
 		System:   SystemPrompt,
 		User:     FormatSnapshot(s),
 		CacheKey: CacheKey("daily", s),
+		Validate: validateDaily,
 	})
 	if err != nil {
 		return render.DailyContent{}, err
 	}
 
+	// Кэш и подменённые в тестах клиенты проверку не проходили, поэтому
+	// повторяем её здесь — она дешёвая.
+	if err := validateDaily(resp.Content); err != nil {
+		return render.DailyContent{}, fmt.Errorf("content: %w", err)
+	}
+
 	var p dailyPayload
 	if err := json.Unmarshal(resp.Content, &p); err != nil {
 		return render.DailyContent{}, fmt.Errorf("content: decode daily payload: %w", err)
-	}
-	if len(p.Signs) != 12 {
-		return render.DailyContent{}, fmt.Errorf("content: got %d signs, want 12", len(p.Signs))
-	}
-	if p.General == "" {
-		return render.DailyContent{}, fmt.Errorf("content: empty general text")
 	}
 
 	out := render.DailyContent{

@@ -18,6 +18,13 @@ type Request struct {
 	System   string
 	User     string
 	CacheKey string
+
+	// Validate проверяет ответ модели по смыслу, а не по синтаксису.
+	// Синтаксически верный JSON с двенадцатью знаками вместо тринадцати —
+	// это брак, который должен приводить к повтору и переходу на следующую
+	// модель, а не всплывать наверх после того, как ответ уже принят.
+	// nil означает «принимать любой валидный JSON».
+	Validate func(json.RawMessage) error
 }
 
 type Response struct {
@@ -46,27 +53,55 @@ func (c *Client) SetBaseURL(u string) { c.baseURL = u }
 // Complete проходит по цепочке моделей и возвращает первый валидный ответ.
 // Бесплатные модели часто отдают 429 или мусор вместо JSON, поэтому
 // фолбэк на следующую модель — штатный путь, а не аварийный.
+// attemptsPerModel — бесплатные модели регулярно промахиваются мимо формата
+// с первого раза, но со второй попытки, увидев текст ошибки, обычно
+// исправляются. Больше двух попыток тратит суточную квоту впустую.
+const attemptsPerModel = 2
+
 func (c *Client) Complete(ctx context.Context, r Request) (Response, error) {
 	var errs []error
 
 	for _, model := range c.models {
-		content, err := c.call(ctx, model, r)
-		if err != nil {
-			slog.Warn("llm model failed", "model", model, "err", err)
-			errs = append(errs, fmt.Errorf("%s: %w", model, err))
-			continue
+		user := r.User
+
+		for attempt := 1; attempt <= attemptsPerModel; attempt++ {
+			content, err := c.call(ctx, model, r.System, user)
+			if err != nil {
+				// Отказ транспорта или мусор вместо JSON. Повторять на той
+				// же модели смысла нет: 429 за миллисекунду не рассосётся,
+				// а квота тратится. Сразу к следующей модели.
+				slog.Warn("llm model failed", "model", model, "err", err)
+				errs = append(errs, fmt.Errorf("%s: %w", model, err))
+				break
+			}
+
+			if r.Validate == nil {
+				return Response{Content: content, Model: model}, nil
+			}
+			verr := r.Validate(content)
+			if verr == nil {
+				return Response{Content: content, Model: model}, nil
+			}
+
+			// Формат не сошёлся. Показываем модели, что именно не так:
+			// со второй попытки бесплатные модели обычно исправляются.
+			slog.Warn("llm output rejected",
+				"model", model, "attempt", attempt, "err", verr)
+			errs = append(errs, fmt.Errorf("%s attempt %d: invalid output: %w", model, attempt, verr))
+			user = fmt.Sprintf(
+				"%s\n\nПредыдущий ответ отклонён: %v\nИсправь и верни только JSON нужной формы.",
+				r.User, verr)
 		}
-		return Response{Content: content, Model: model}, nil
 	}
 	return Response{}, fmt.Errorf("llm: every model failed: %w", errors.Join(errs...))
 }
 
-func (c *Client) call(ctx context.Context, model string, r Request) (json.RawMessage, error) {
+func (c *Client) call(ctx context.Context, model, system, user string) (json.RawMessage, error) {
 	payload, err := json.Marshal(map[string]any{
 		"model": model,
 		"messages": []map[string]string{
-			{"role": "system", "content": r.System},
-			{"role": "user", "content": r.User},
+			{"role": "system", "content": system},
+			{"role": "user", "content": user},
 		},
 	})
 	if err != nil {
