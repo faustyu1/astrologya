@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mymmrac/telego"
@@ -138,9 +140,26 @@ type TelegramSender struct{ bot *telego.Bot }
 
 func NewTelegramSender(b *telego.Bot) *TelegramSender { return &TelegramSender{bot: b} }
 
+// ResolveChatID различает канал по юзернейму и личный чат по числовому id.
+func ResolveChatID(v string) (telego.ChatID, error) {
+	if strings.HasPrefix(v, "@") {
+		return telego.ChatID{Username: v}, nil
+	}
+	id, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return telego.ChatID{}, fmt.Errorf("bot: chat id %q is neither @username nor a number", v)
+	}
+	return telego.ChatID{ID: id}, nil
+}
+
 func (s *TelegramSender) SendHTML(ctx context.Context, chatID, text string) (int, error) {
+	target, err := ResolveChatID(chatID)
+	if err != nil {
+		return 0, err
+	}
+
 	msg, err := s.bot.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID:             telego.ChatID{Username: chatID},
+		ChatID:             target,
 		Text:               text,
 		ParseMode:          telego.ModeHTML,
 		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},

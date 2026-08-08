@@ -80,11 +80,13 @@ func run() error {
 		st, cfg.OpenRouterDailyLimit, llm.MinInterval,
 	)
 
+	sender := bot.NewTelegramSender(tgBot)
+
 	publisher := bot.NewPublisher(
 		ephe,
 		content.NewGenerator(guard),
 		render.NewEmojiRenderer(cfg.PremiumEmoji),
-		bot.NewTelegramSender(tgBot),
+		sender,
 		st,
 		cfg.TelegramChannel,
 		alert,
@@ -100,6 +102,16 @@ func run() error {
 		return err
 	}
 	sch.Start()
+
+	// Поллинг живёт отдельно от расписания: если приём сообщений упадёт,
+	// ежедневный пост всё равно выйдет.
+	handler := bot.NewHandler(tgBot, sender, cfg.TelegramChannel)
+	go func() {
+		if err := handler.Run(ctx); err != nil {
+			slog.Error("update polling stopped", "err", err)
+			alert("Приём сообщений остановился: " + err.Error())
+		}
+	}()
 
 	slog.Info("bot started", "channel", cfg.TelegramChannel, "post_time", cfg.PostTimeDaily)
 	alert("Бот запущен. Ежедневный пост в " + cfg.PostTimeDaily + " MSK.")
