@@ -3,10 +3,12 @@ module github.com/faustyu/astrologya
 go 1.26.5
 
 require (
+	github.com/go-pdf/fpdf v0.9.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/mshafiee/swephgo v1.1.0
 	github.com/mymmrac/telego v1.11.1
 	github.com/pressly/goose/v3 v3.27.3
+	github.com/ringsaturn/tzf v1.2.5
 	github.com/robfig/cron/v3 v3.0.1
 )
 
@@ -24,7 +26,6 @@ require (
 	github.com/klauspost/cpuid/v2 v2.2.9 // indirect
 	github.com/mfridman/interpolate v0.0.2 // indirect
 	github.com/ringsaturn/orb v0.15.0 // indirect
-	github.com/ringsaturn/tzf v1.2.5 // indirect
 	github.com/ringsaturn/tzf-dist v0.0.2026-c-fix1 // indirect
 	github.com/sethvargo/go-retry v0.4.0 // indirect
 	github.com/tidwall/geoindex v1.7.0 // indirect
