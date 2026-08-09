@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/mymmrac/telego"
@@ -20,16 +21,30 @@ func StartMessage(channel string) string {
 			"<b>Личные разборы</b> считаются по твоей карте рождения:\n"+
 			"/birthday — оставить дату, время и место рождения;\n"+
 			"/order — выбрать разбор, первый прогноз бесплатный;\n"+
+			"/invite — позвать друзей и получить карту бесплатно;\n"+
 			"/delete_me — удалить все свои данные.",
 		channel)
 }
 
-// BirthStore — та часть хранилища, которая нужна диалогу о рождении.
+// BirthStore — та часть хранилища, которая нужна диалогу о рождении и
+// проверке доступа.
 type BirthStore interface {
 	CreateUser(ctx context.Context, tgID int64, username, firstName string) (int64, error)
 	SaveBirth(ctx context.Context, userID int64, b BirthData) (int64, error)
 	DeleteUser(ctx context.Context, tgID int64) error
+	IsBanned(ctx context.Context, tgID int64) (bool, error)
+	// LinkReferral связывает приглашённого с пригласившим по внутренним id.
+	LinkReferral(ctx context.Context, inviterID, inviteeID int64) error
+	// RefundPayment помечает возврат, банит покупателя и гасит подписку.
+	RefundPayment(ctx context.Context, chargeID string) (userID int64, err error)
 }
+
+// referralPrefix — параметр диплинка приглашения: t.me/bot?start=ref_<id>.
+const referralPrefix = "ref_"
+
+// BannedMessage — единственное, что видит забаненный после возврата.
+const BannedMessage = "После возврата платежа доступ к разборам закрыт. " +
+	"Если это ошибка — напиши владельцу канала."
 
 // Handler принимает личные сообщения: команды и FSM-диалог. Публикация в
 // канал живёт отдельно и от этого цикла не зависит: упавший поллинг не
@@ -41,10 +56,14 @@ type Handler struct {
 	fsm     *FSM
 	store   BirthStore
 	orders  *OrderFlow
+	botUser string
 }
 
-func NewHandler(b *telego.Bot, s Sender, channel string, fsm *FSM, stores BirthStore, flow *OrderFlow) *Handler {
-	return &Handler{bot: b, sender: s, channel: channel, fsm: fsm, store: stores, orders: flow}
+func NewHandler(b *telego.Bot, s Sender, channel, botUser string,
+	fsm *FSM, stores BirthStore, flow *OrderFlow,
+) *Handler {
+	return &Handler{bot: b, sender: s, channel: channel, botUser: botUser,
+		fsm: fsm, store: stores, orders: flow}
 }
 
 // Run читает апдейты, пока не закроется контекст.
@@ -122,6 +141,12 @@ func (h *Handler) handleMessage(ctx context.Context, msg *telego.Message) {
 		return
 	}
 
+	// Возврат звёзд приходит апдейтом refunded_payment.
+	if msg.RefundedPayment != nil {
+		h.handleRefund(ctx, msg)
+		return
+	}
+
 	command := strings.Fields(msg.Text)
 	if len(command) == 0 {
 		return
@@ -130,9 +155,20 @@ func (h *Handler) handleMessage(ctx context.Context, msg *telego.Message) {
 	// Отсекаем суффикс вида /start@my_bot, который добавляют клиенты.
 	name, _, _ := strings.Cut(command[0], "@")
 
+	// После возврата платежа доступ закрыт: работает только /start, чтобы
+	// человек видел причину, а не молчание бота.
+	if name != "/start" && h.banned(ctx, msg.From.ID) {
+		h.send(ctx, msg.Chat.ID, BannedMessage)
+		return
+	}
+
 	var reply string
 	switch name {
 	case "/start", "/help":
+		if h.banned(ctx, msg.From.ID) {
+			reply = BannedMessage
+			break
+		}
 		// Диплинк из поста: t.me/bot?start=order открывает каталог сразу.
 		if len(command) > 1 && command[1] == "order" && h.orders != nil {
 			if err := h.orders.ShowMenu(ctx, msg.Chat.ID); err != nil {
@@ -140,7 +176,13 @@ func (h *Handler) handleMessage(ctx context.Context, msg *telego.Message) {
 			}
 			return
 		}
+		// Диплинк приглашения: t.me/bot?start=ref_<id>.
+		if len(command) > 1 {
+			h.linkReferral(ctx, msg, command[1])
+		}
 		reply = StartMessage(h.channel)
+	case "/invite":
+		reply = h.inviteMessage(ctx, msg)
 	case "/birthday":
 		// Входим в FSM сбора данных рождения.
 		h.runFSM(ctx, msg)
@@ -179,6 +221,84 @@ func (h *Handler) handleMessage(ctx context.Context, msg *telego.Message) {
 
 	if _, err := h.sender.SendHTML(ctx, fmt.Sprintf("%d", msg.Chat.ID), reply); err != nil {
 		slog.Error("reply failed", "chat_id", msg.Chat.ID, "err", err)
+	}
+}
+
+// banned проверяет доступ. Ошибка чтения не должна закрывать бота всем
+// подряд, поэтому при сбое считаем, что доступ есть.
+func (h *Handler) banned(ctx context.Context, tgID int64) bool {
+	if h.store == nil {
+		return false
+	}
+	banned, err := h.store.IsBanned(ctx, tgID)
+	if err != nil {
+		slog.Error("ban check failed", "tg_id", tgID, "err", err)
+		return false
+	}
+	return banned
+}
+
+// linkReferral привязывает пришедшего по ссылке к пригласившему.
+func (h *Handler) linkReferral(ctx context.Context, msg *telego.Message, param string) {
+	if h.store == nil {
+		return
+	}
+	rest, ok := strings.CutPrefix(param, referralPrefix)
+	if !ok {
+		return
+	}
+	inviterID, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil {
+		return
+	}
+
+	inviteeID, err := h.store.CreateUser(ctx, msg.From.ID, msg.From.Username, msg.From.FirstName)
+	if err != nil {
+		slog.Error("create user failed", "err", err)
+		return
+	}
+	// Самореферал и повторная привязка отклоняются хранилищем — это
+	// штатный отказ, а не сбой.
+	if err := h.store.LinkReferral(ctx, inviterID, inviteeID); err != nil {
+		slog.Info("referral not linked", "inviter", inviterID, "invitee", inviteeID, "reason", err)
+	}
+}
+
+// inviteMessage выдаёт персональную ссылку приглашения.
+func (h *Handler) inviteMessage(ctx context.Context, msg *telego.Message) string {
+	if h.store == nil || h.botUser == "" {
+		return "Приглашения пока недоступны."
+	}
+	userID, err := h.store.CreateUser(ctx, msg.From.ID, msg.From.Username, msg.From.FirstName)
+	if err != nil {
+		slog.Error("create user failed", "err", err)
+		return "Не смог собрать ссылку, попробуй позже."
+	}
+
+	link := fmt.Sprintf("https://t.me/%s?start=%s%d",
+		strings.TrimPrefix(h.botUser, "@"), referralPrefix, userID)
+	return fmt.Sprintf(
+		"Приводи друзей: трое, кто дойдёт до первого разбора, "+
+			"открывают тебе натальную карту бесплатно.\n\n<code>%s</code>", link)
+}
+
+// handleRefund закрывает доступ после возврата звёзд (спека §7.2).
+func (h *Handler) handleRefund(ctx context.Context, msg *telego.Message) {
+	if h.store == nil {
+		return
+	}
+	charge := msg.RefundedPayment.TelegramPaymentChargeID
+	if _, err := h.store.RefundPayment(ctx, charge); err != nil {
+		slog.Error("refund handling failed", "charge_id", charge, "err", err)
+	}
+	slog.Info("payment refunded", "charge_id", charge, "tg_id", msg.From.ID)
+	h.send(ctx, msg.Chat.ID, "Звёзды возвращены. Доступ к разборам закрыт.")
+}
+
+// send отправляет обычный ответ и логирует сбой.
+func (h *Handler) send(ctx context.Context, chatID int64, text string) {
+	if _, err := h.sender.SendHTML(ctx, strconv.FormatInt(chatID, 10), text); err != nil {
+		slog.Error("reply failed", "chat_id", chatID, "err", err)
 	}
 }
 

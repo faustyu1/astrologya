@@ -141,7 +141,8 @@ func run() error {
 
 	storeAdapter := &storeAdapter{store: st}
 	flow := bot.NewOrderFlow(storeAdapter, bot.NewTelegoUI(tgBot), sender)
-	handler := bot.NewHandler(tgBot, sender, cfg.TelegramChannel, fsm, storeAdapter, flow)
+	handler := bot.NewHandler(tgBot, sender, cfg.TelegramChannel, cfg.TelegramBotUsername,
+		fsm, storeAdapter, flow)
 	go func() {
 		if err := handler.Run(ctx); err != nil {
 			slog.Error("update polling stopped", "err", err)
@@ -236,6 +237,26 @@ func (a *storeAdapter) SaveBirth(ctx context.Context, userID int64, data bot.Bir
 
 func (a *storeAdapter) DeleteUser(ctx context.Context, tgID int64) error {
 	return a.store.DeleteUser(ctx, tgID)
+}
+
+func (a *storeAdapter) IsBanned(ctx context.Context, tgID int64) (bool, error) {
+	return a.store.IsBanned(ctx, tgID)
+}
+
+func (a *storeAdapter) LinkReferral(ctx context.Context, inviterID, inviteeID int64) error {
+	return a.store.LinkReferral(ctx, inviterID, inviteeID)
+}
+
+func (a *storeAdapter) RefundPayment(ctx context.Context, chargeID string) (int64, error) {
+	return a.store.RefundPayment(ctx, chargeID)
+}
+
+func (a *storeAdapter) RewardReferral(ctx context.Context, inviteeUserID int64) (int64, bool, error) {
+	return a.store.RewardReferral(ctx, inviteeUserID)
+}
+
+func (a *storeAdapter) UseFreeNatalCredit(ctx context.Context, userID int64) (bool, error) {
+	return a.store.UseFreeNatalCredit(ctx, userID)
 }
 
 // liveSkySources — боевая реализация SkySources поверх внешних клиентов.

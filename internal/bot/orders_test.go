@@ -28,6 +28,26 @@ type fakeOrderStore struct {
 	payments   int
 	freeMarked []int64
 	orderOwner map[int64]string
+	// referrals: кого наградили и была ли выдана карта.
+	inviterTgID  int64
+	grantCredit  bool
+	rewarded     []int64
+	natalCredits int
+	creditsUsed  int
+}
+
+func (f *fakeOrderStore) RewardReferral(_ context.Context, inviteeUserID int64) (int64, bool, error) {
+	f.rewarded = append(f.rewarded, inviteeUserID)
+	return f.inviterTgID, f.grantCredit, nil
+}
+
+func (f *fakeOrderStore) UseFreeNatalCredit(context.Context, int64) (bool, error) {
+	if f.natalCredits <= 0 {
+		return false, nil
+	}
+	f.natalCredits--
+	f.creditsUsed++
+	return true, nil
 }
 
 func (f *fakeOrderStore) EnsureUser(context.Context, int64, string, string) (int64, error) {
@@ -353,5 +373,73 @@ func TestPreCheckoutRejectsGarbagePayload(t *testing.T) {
 	}
 	if ui.preCheckout[0] {
 		t.Fatal("garbage payload must not be approved")
+	}
+}
+
+func TestFreeNatalCreditSkipsTheInvoice(t *testing.T) {
+	st := &fakeOrderStore{charts: []int64{7}, natalCredits: 1}
+	flow, ui, sender := newFlow(t, st)
+
+	if err := flow.Select(context.Background(), testBuyer(), orders.Natal); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if len(ui.invoices) != 0 {
+		t.Fatal("an earned chart must not be charged for")
+	}
+	if len(st.created) != 1 || st.created[0].status != "paid" {
+		t.Fatalf("order = %#v, want one already-paid order", st.created)
+	}
+	if st.creditsUsed != 1 {
+		t.Errorf("credits used = %d, want 1", st.creditsUsed)
+	}
+	if len(sender.sent) == 0 || !strings.Contains(sender.sent[0], "бесплатная натальная карта") {
+		t.Errorf("reply = %v, want an explanation of the free chart", sender.sent)
+	}
+}
+
+func TestSecondNatalOrderIsChargedAgain(t *testing.T) {
+	st := &fakeOrderStore{charts: []int64{7}, natalCredits: 1}
+	flow, ui, _ := newFlow(t, st)
+	ctx := context.Background()
+
+	if err := flow.Select(ctx, testBuyer(), orders.Natal); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if err := flow.Select(ctx, testBuyer(), orders.Natal); err != nil {
+		t.Fatalf("second Select: %v", err)
+	}
+	if len(ui.invoices) != 1 {
+		t.Fatalf("invoices = %d, want 1 after the credit is spent", len(ui.invoices))
+	}
+}
+
+// Первый заказ приглашённого засчитывается пригласившему.
+func TestFirstOrderRewardsTheInviter(t *testing.T) {
+	st := &fakeOrderStore{charts: []int64{7}, inviterTgID: 777, grantCredit: true}
+	flow, _, sender := newFlow(t, st)
+
+	if err := flow.Select(context.Background(), testBuyer(), orders.TransitWeek); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if len(st.rewarded) != 1 {
+		t.Fatalf("rewarded = %v, want the buyer counted once", st.rewarded)
+	}
+	if len(sender.sent) != 2 {
+		t.Fatalf("messages = %d, want one to the buyer and one to the inviter", len(sender.sent))
+	}
+	if !strings.Contains(sender.sent[0], "натальная карта теперь бесплатна") {
+		t.Errorf("inviter notice = %q", sender.sent[0])
+	}
+}
+
+func TestOrderWithoutInviterNotifiesNobody(t *testing.T) {
+	st := &fakeOrderStore{charts: []int64{7}} // inviterTgID = 0
+	flow, _, sender := newFlow(t, st)
+
+	if err := flow.Select(context.Background(), testBuyer(), orders.TransitWeek); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if len(sender.sent) != 1 {
+		t.Fatalf("messages = %d, want only the buyer notice", len(sender.sent))
 	}
 }

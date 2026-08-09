@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +65,11 @@ type OrderStore interface {
 	MarkFreeTransitUsed(ctx context.Context, userID int64) error
 	SavePayment(ctx context.Context, orderID, userID int64, chargeID string, stars int) error
 	OrderUser(ctx context.Context, orderID int64) (userID int64, productCode string, err error)
+	// RewardReferral засчитывает первый заказ приглашённого и возвращает
+	// Telegram ID пригласившего вместе с признаком выданной награды.
+	RewardReferral(ctx context.Context, inviteeUserID int64) (inviterTgID int64, granted bool, err error)
+	// UseFreeNatalCredit тратит награду за приглашения, если она есть.
+	UseFreeNatalCredit(ctx context.Context, userID int64) (bool, error)
 }
 
 // OrderFlow ведёт человека от кнопки до оплаченного заказа.
@@ -230,7 +236,26 @@ func (f *OrderFlow) start(ctx context.Context, b Buyer, userID int64,
 		if err := f.store.MarkFreeTransitUsed(ctx, userID); err != nil {
 			return err
 		}
+		f.rewardInviter(ctx, userID)
 		return f.reply(ctx, b, waitingMessage(p))
+	}
+
+	// Натальная карта, заработанная приглашениями, уходит в очередь без счёта.
+	if p.Code == orders.Natal {
+		free, err := f.store.UseFreeNatalCredit(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if free {
+			if _, err := f.store.CreateOrder(ctx, userID, p.Code, "paid",
+				&chartID, partnerID, payload); err != nil {
+				return err
+			}
+			f.rewardInviter(ctx, userID)
+			return f.reply(ctx, b,
+				"Это твоя бесплатная натальная карта за приглашённых друзей.\n"+
+					waitingMessage(p))
+		}
 	}
 
 	orderID, err := f.store.CreateOrder(ctx, userID, p.Code, "new", &chartID, partnerID, payload)
@@ -270,9 +295,31 @@ func (f *OrderFlow) Paid(ctx context.Context, b Buyer, payload, chargeID string,
 	if err := f.store.MarkOrderPaid(ctx, orderID); err != nil {
 		return err
 	}
+	f.rewardInviter(ctx, userID)
 
 	product, _ := orders.ByCode(code)
 	return f.reply(ctx, b, waitingMessage(product))
+}
+
+// rewardInviter засчитывает пригласившему заказ приглашённого. Награда —
+// приятный бонус, а не часть покупки: её сбой не должен ронять заказ.
+func (f *OrderFlow) rewardInviter(ctx context.Context, userID int64) {
+	inviterTgID, granted, err := f.store.RewardReferral(ctx, userID)
+	if err != nil {
+		slog.Error("referral reward failed", "user_id", userID, "err", err)
+		return
+	}
+	if inviterTgID == 0 {
+		return
+	}
+
+	text := "Твой приглашённый сделал первый разбор. Ещё немного — и натальная карта за счёт заведения."
+	if granted {
+		text = "Трое приглашённых дошли до разбора — натальная карта теперь бесплатна. Забирай в /order."
+	}
+	if _, err := f.sender.SendHTML(ctx, strconv.FormatInt(inviterTgID, 10), text); err != nil {
+		slog.Error("referral notice not delivered", "tg_id", inviterTgID, "err", err)
+	}
 }
 
 func waitingMessage(p orders.Product) string {
