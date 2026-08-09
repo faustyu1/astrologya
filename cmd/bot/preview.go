@@ -95,7 +95,7 @@ func previewDaily(gen *content.Generator, snapshot astro.Snapshot, emoji *render
 		}
 	}
 
-	text, err := render.RenderDaily(snapshot, daily, emoji)
+	text, err := render.RenderDaily(snapshot, daily, emoji, os.Getenv("TELEGRAM_BOT_USERNAME"))
 	if err != nil {
 		return err
 	}
@@ -128,7 +128,7 @@ func previewSky(gen *content.Generator, snapshot astro.Snapshot, emoji *render.E
 		}
 	}
 
-	caption, err := render.RenderSky(sky, emoji)
+	caption, err := render.RenderSky(sky, emoji, os.Getenv("TELEGRAM_BOT_USERNAME"))
 	if err != nil {
 		return err
 	}

@@ -37,16 +37,11 @@ type Buyer struct {
 	FirstName  string
 }
 
-// MenuButton — кнопка меню товаров.
-type MenuButton struct {
-	Text string
-	Data string
-}
-
-// OrderUI — то, что умеет Telegram: меню, счета и ответы на запросы.
+// OrderUI — то, что умеет Telegram: экраны, счета и ответы на запросы.
 // Вынесено интерфейсом, чтобы поток заказа тестировался без сети.
 type OrderUI interface {
-	SendMenu(ctx context.Context, chatID int64, text string, buttons []MenuButton) error
+	SendScreen(ctx context.Context, chatID int64, s Screen) (int, error)
+	EditScreen(ctx context.Context, chatID int64, messageID int, s Screen) error
 	SendInvoice(ctx context.Context, chatID int64, title, description, payload string, stars int) error
 	AnswerPreCheckout(ctx context.Context, queryID string, ok bool, message string) error
 	AnswerCallback(ctx context.Context, queryID string) error
@@ -96,9 +91,10 @@ func NewOrderFlow(store OrderStore, ui OrderUI, sender Sender) *OrderFlow {
 	}
 }
 
-// ShowMenu показывает каталог товаров.
-func (f *OrderFlow) ShowMenu(ctx context.Context, chatID int64) error {
-	var buttons []MenuButton
+// CatalogScreen — экран разборов. Отдаётся наружу, чтобы меню могло
+// перерисовать им своё сообщение, а не слать новое.
+func (f *OrderFlow) CatalogScreen() Screen {
+	rows := make([][]MenuButton, 0, len(orders.Catalog)+1)
 	for _, p := range orders.Catalog {
 		label := p.Title
 		if p.IsFree() {
@@ -106,13 +102,22 @@ func (f *OrderFlow) ShowMenu(ctx context.Context, chatID int64) error {
 		} else {
 			label += fmt.Sprintf(" — %d ⭐", p.PriceStars)
 		}
-		buttons = append(buttons, MenuButton{Text: label, Data: callbackPrefix + p.Code})
+		rows = append(rows, []MenuButton{{Text: label, Data: callbackPrefix + p.Code}})
 	}
+	rows = append(rows, backRow(screenMain))
 
-	return f.ui.SendMenu(ctx, chatID,
-		"🔮 <b>Персональные разборы</b>\n\n"+
-			"Всё считается по твоей карте рождения — реальные положения планет, "+
-			"а не общие слова. Выбери, что нужно.", buttons)
+	return Screen{
+		Text: "🔮 <b>Персональные разборы</b>\n\n" +
+			"Всё считается по твоей карте рождения — реальные положения планет, " +
+			"а не общие слова. Выбери, что нужно.",
+		Rows: rows,
+	}
+}
+
+// ShowMenu показывает каталог товаров новым сообщением.
+func (f *OrderFlow) ShowMenu(ctx context.Context, chatID int64) error {
+	_, err := f.ui.SendScreen(ctx, chatID, f.CatalogScreen())
+	return err
 }
 
 // Select обрабатывает нажатие кнопки товара.
@@ -134,15 +139,17 @@ func (f *OrderFlow) Select(ctx context.Context, b Buyer, code string) error {
 
 	if len(charts) == 0 {
 		f.remember(b.TelegramID, code)
-		return f.reply(ctx, b,
+		return f.ask(ctx, b,
 			"Сначала нужна твоя карта рождения — это одна минута.\n"+
-				"Отправь /birthday, а потом я вернусь к «"+product.Title+"».")
+				"Заполни данные, и я вернусь к «"+product.Title+"».",
+			birthButton("✍️ Ввести данные"))
 	}
 	if product.RequiresPartner && len(charts) < 2 {
 		f.remember(b.TelegramID, code)
-		return f.reply(ctx, b,
-			"Для совместимости нужны данные второго человека.\n"+
-				"Отправь /birthday ещё раз и введи его дату, время и место рождения.")
+		return f.ask(ctx, b,
+			"Для совместимости нужны данные второго человека — "+
+				"его дата, время и место рождения.",
+			birthButton("✍️ Ввести данные партнёра"))
 	}
 
 	if product.NeedsQuestion {
@@ -187,7 +194,9 @@ func (f *OrderFlow) Question(ctx context.Context, b Buyer, text string) (bool, e
 	}
 	if len(charts) == 0 {
 		f.remember(b.TelegramID, code)
-		return true, f.reply(ctx, b, "Сначала отправь /birthday — без карты рождения разбора не будет.")
+		return true, f.ask(ctx, b,
+			"Без карты рождения разбора не будет — заполни данные, это одна минута.",
+			birthButton("✍️ Ввести данные"))
 	}
 
 	return true, f.start(ctx, b, userID, product, charts, strings.TrimSpace(text))
@@ -225,8 +234,9 @@ func (f *OrderFlow) start(ctx context.Context, b Buyer, userID int64,
 			return err
 		}
 		if used {
-			return f.reply(ctx, b,
-				"Бесплатный прогноз у тебя уже был. Остальные разборы — в меню /order.")
+			return f.ask(ctx, b,
+				"Бесплатный прогноз у тебя уже был. Остальное — в каталоге разборов.",
+				MenuButton{Text: "🔮 Разборы", Data: navPrefix + screenCatalog})
 		}
 
 		if _, err := f.store.CreateOrder(ctx, userID, p.Code, "paid",
@@ -315,7 +325,7 @@ func (f *OrderFlow) rewardInviter(ctx context.Context, userID int64) {
 
 	text := "Твой приглашённый сделал первый разбор. Ещё немного — и натальная карта за счёт заведения."
 	if granted {
-		text = "Трое приглашённых дошли до разбора — натальная карта теперь бесплатна. Забирай в /order."
+		text = "Трое приглашённых дошли до разбора — натальная карта теперь бесплатна. Забирай в каталоге."
 	}
 	if _, err := f.sender.SendHTML(ctx, strconv.FormatInt(inviterTgID, 10), text); err != nil {
 		slog.Error("referral notice not delivered", "tg_id", inviterTgID, "err", err)
@@ -345,4 +355,19 @@ func (f *OrderFlow) awaitQuestion(tgID int64, code string) {
 func (f *OrderFlow) reply(ctx context.Context, b Buyer, text string) error {
 	_, err := f.sender.SendHTML(ctx, strconv.FormatInt(b.ChatID, 10), text)
 	return err
+}
+
+// ask отвечает текстом и кнопкой, которая ведёт дальше: тупик, из которого
+// человек должен сам вспомнить команду, — худшее место в боте.
+func (f *OrderFlow) ask(ctx context.Context, b Buyer, text string, button MenuButton) error {
+	_, err := f.ui.SendScreen(ctx, b.ChatID, Screen{
+		Text: text,
+		Rows: [][]MenuButton{{button}, {{Text: "🏠 В меню", Data: navPrefix + screenMain}}},
+	})
+	return err
+}
+
+// birthButton — кнопка входа в диалог о данных рождения.
+func birthButton(label string) MenuButton {
+	return MenuButton{Text: label, Data: navPrefix + screenBirthNew}
 }

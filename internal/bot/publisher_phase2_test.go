@@ -45,7 +45,7 @@ func (skyEveningCompleter) Complete(_ context.Context, r llm.Request) (llm.Respo
 	}, nil
 }
 
-func newTestPhase2Publisher(t *testing.T, c llm.Completer, s Sender, src SkySources) *Publisher {
+func newTestPhase2Publisher(t *testing.T, c llm.Completer, s PostSender, src SkySources) *Publisher {
 	t.Helper()
 	ephe := testEphemerisOrSkip(t)
 	return NewPublisher(ephe, content.NewGenerator(c), render.NewEmojiRenderer(false), s, &fakeJobs{},
@@ -135,10 +135,54 @@ func TestPublishEveningSendsOnce(t *testing.T) {
 	if len(sender.sent) != 1 {
 		t.Fatalf("sent %d messages, want 1", len(sender.sent))
 	}
-	for _, want := range []string{"Карта дня", "@test_bot"} {
+	for _, want := range []string{"Карта дня", render.BotOrderLink("@test_bot")} {
 		if !strings.Contains(sender.sent[0], want) {
 			t.Errorf("output is missing %q", want)
 		}
+	}
+}
+
+// Каждый пост канала уходит с кнопкой на бота: текст переживает пересылку,
+// кнопка удобнее в нажатии, поэтому нужны обе.
+func TestEveryPostCarriesTheOrderButton(t *testing.T) {
+	ctx := context.Background()
+	date := time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC)
+
+	for name, publish := range map[string]func(*Publisher) error{
+		"daily":   func(p *Publisher) error { return p.PublishDaily(ctx, date) },
+		"sky":     func(p *Publisher) error { return p.PublishSky(ctx, date) },
+		"evening": func(p *Publisher) error { return p.PublishEvening(ctx, date) },
+	} {
+		sender := &fakeSender{}
+		p := newTestPhase2Publisher(t, skyEveningCompleter{}, sender, &fakeExternal{})
+
+		if err := publish(p); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(sender.sentButtons) != 1 || len(sender.sentButtons[0]) != 1 {
+			t.Fatalf("%s: buttons = %#v, want exactly one", name, sender.sentButtons)
+		}
+		if got := sender.sentButtons[0][0].URL; got != render.BotOrderLink("@test_bot") {
+			t.Errorf("%s: button URL = %q", name, got)
+		}
+	}
+}
+
+// Без юзернейма бота рекламировать нечего: кнопка не должна появляться
+// пустой ссылкой.
+func TestPostsSkipTheButtonWithoutABotUsername(t *testing.T) {
+	sender := &fakeSender{}
+	ephe := testEphemerisOrSkip(t)
+	p := NewPublisher(ephe, content.NewGenerator(skyEveningCompleter{}),
+		render.NewEmojiRenderer(false), sender, &fakeJobs{},
+		"@test_channel", func(string) {}, &fakeExternal{}, "")
+
+	if err := p.PublishEvening(context.Background(),
+		time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("PublishEvening: %v", err)
+	}
+	if len(sender.sentButtons) != 1 || sender.sentButtons[0] != nil {
+		t.Errorf("buttons = %#v, want none", sender.sentButtons)
 	}
 }
 

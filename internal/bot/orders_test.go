@@ -111,17 +111,47 @@ type invoice struct {
 }
 
 type fakeUI struct {
-	menus       []string
-	menuButtons [][]MenuButton
+	screens     []Screen
 	invoices    []invoice
 	preCheckout []bool
 	preMessage  string
+	nextID      int
+	sends       int
+	edits       int
 }
 
-func (u *fakeUI) SendMenu(_ context.Context, _ int64, text string, buttons []MenuButton) error {
-	u.menus = append(u.menus, text)
-	u.menuButtons = append(u.menuButtons, buttons)
+func (u *fakeUI) SendScreen(_ context.Context, _ int64, s Screen) (int, error) {
+	u.screens = append(u.screens, s)
+	u.sends++
+	u.nextID++
+	return u.nextID, nil
+}
+
+func (u *fakeUI) EditScreen(_ context.Context, _ int64, _ int, s Screen) error {
+	u.screens = append(u.screens, s)
+	u.edits++
 	return nil
+}
+
+// last возвращает последний показанный экран.
+func (u *fakeUI) last(t *testing.T) Screen {
+	t.Helper()
+	if len(u.screens) == 0 {
+		t.Fatal("no screen was shown")
+	}
+	return u.screens[len(u.screens)-1]
+}
+
+// buttons собирает все кнопки последнего экрана в один список.
+func (u *fakeUI) buttons() []MenuButton {
+	if len(u.screens) == 0 {
+		return nil
+	}
+	var out []MenuButton
+	for _, row := range u.screens[len(u.screens)-1].Rows {
+		out = append(out, row...)
+	}
+	return out
 }
 
 func (u *fakeUI) SendInvoice(_ context.Context, chatID int64, title, _, payload string, stars int) error {
@@ -138,6 +168,16 @@ func (u *fakeUI) AnswerPreCheckout(_ context.Context, _ string, ok bool, message
 }
 
 func (u *fakeUI) AnswerCallback(context.Context, string) error { return nil }
+
+// hasButton ищет среди кнопок ту, что ведёт по нужному адресу.
+func hasButton(buttons []MenuButton, data string) bool {
+	for _, b := range buttons {
+		if b.Data == data {
+			return true
+		}
+	}
+	return false
+}
 
 func testBuyer() Buyer {
 	return Buyer{TelegramID: 555, ChatID: 555, Username: "alice", FirstName: "Алиса"}
@@ -156,22 +196,28 @@ func TestMenuOffersTheWholeCatalog(t *testing.T) {
 	if err := flow.ShowMenu(context.Background(), 555); err != nil {
 		t.Fatalf("ShowMenu: %v", err)
 	}
-	if len(ui.menuButtons) != 1 {
-		t.Fatalf("menus = %d, want 1", len(ui.menuButtons))
+	if len(ui.screens) != 1 {
+		t.Fatalf("screens = %d, want 1", len(ui.screens))
 	}
-	if len(ui.menuButtons[0]) != len(orders.Catalog) {
-		t.Fatalf("buttons = %d, want %d", len(ui.menuButtons[0]), len(orders.Catalog))
+
+	buttons := ui.buttons()
+	// Каждый товар плюс кнопка возврата: из каталога должен быть выход.
+	if len(buttons) != len(orders.Catalog)+1 {
+		t.Fatalf("buttons = %d, want %d", len(buttons), len(orders.Catalog)+1)
 	}
-	for _, b := range ui.menuButtons[0] {
+	for _, b := range buttons[:len(orders.Catalog)] {
 		if !strings.HasPrefix(b.Data, callbackPrefix) {
 			t.Errorf("button data = %q, want the callback prefix", b.Data)
 		}
+	}
+	if back := buttons[len(buttons)-1]; back.Data != navPrefix+screenMain {
+		t.Errorf("last button = %q, want a way back to the main screen", back.Data)
 	}
 }
 
 func TestSelectAsksForBirthDataFirst(t *testing.T) {
 	st := &fakeOrderStore{} // карт рождения нет
-	flow, ui, sender := newFlow(t, st)
+	flow, ui, _ := newFlow(t, st)
 
 	if err := flow.Select(context.Background(), testBuyer(), orders.Natal); err != nil {
 		t.Fatalf("Select: %v", err)
@@ -179,8 +225,9 @@ func TestSelectAsksForBirthDataFirst(t *testing.T) {
 	if len(ui.invoices) != 0 {
 		t.Error("invoice must not be sent before the birth chart exists")
 	}
-	if len(sender.sent) != 1 || !strings.Contains(sender.sent[0], "/birthday") {
-		t.Fatalf("reply = %v, want a pointer to /birthday", sender.sent)
+	// Ответ обязан вести дальше кнопкой: команду человек искать не должен.
+	if !hasButton(ui.buttons(), navPrefix+screenBirthNew) {
+		t.Fatalf("reply offers no way to enter the birth data: %#v", ui.buttons())
 	}
 	if len(st.created) != 0 {
 		t.Error("no order may be created without a chart")
@@ -235,7 +282,7 @@ func TestFreeProductGoesStraightToTheQueue(t *testing.T) {
 
 func TestFreeProductIsGivenOnlyOnce(t *testing.T) {
 	st := &fakeOrderStore{charts: []int64{7}, freeUsed: true}
-	flow, _, sender := newFlow(t, st)
+	flow, ui, _ := newFlow(t, st)
 
 	if err := flow.Select(context.Background(), testBuyer(), orders.TransitWeek); err != nil {
 		t.Fatalf("Select: %v", err)
@@ -243,14 +290,14 @@ func TestFreeProductIsGivenOnlyOnce(t *testing.T) {
 	if len(st.created) != 0 {
 		t.Fatalf("second free order created: %#v", st.created)
 	}
-	if len(sender.sent) != 1 || !strings.Contains(sender.sent[0], "уже был") {
-		t.Errorf("reply = %v, want an explanation", sender.sent)
+	if got := ui.last(t).Text; !strings.Contains(got, "уже был") {
+		t.Errorf("reply = %q, want an explanation", got)
 	}
 }
 
 func TestSynastryNeedsTwoCharts(t *testing.T) {
 	st := &fakeOrderStore{charts: []int64{7}}
-	flow, ui, sender := newFlow(t, st)
+	flow, ui, _ := newFlow(t, st)
 
 	if err := flow.Select(context.Background(), testBuyer(), orders.Synastry); err != nil {
 		t.Fatalf("Select: %v", err)
@@ -258,8 +305,8 @@ func TestSynastryNeedsTwoCharts(t *testing.T) {
 	if len(ui.invoices) != 0 {
 		t.Error("invoice must wait for the partner chart")
 	}
-	if !strings.Contains(sender.sent[0], "второго человека") {
-		t.Errorf("reply = %q, want a request for the partner data", sender.sent[0])
+	if got := ui.last(t).Text; !strings.Contains(got, "второго человека") {
+		t.Errorf("reply = %q, want a request for the partner data", got)
 	}
 
 	st.charts = []int64{8, 7}

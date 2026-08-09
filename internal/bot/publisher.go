@@ -1,27 +1,17 @@
 package bot
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
-	"strings"
 	"time"
-
-	"github.com/mymmrac/telego"
 
 	"github.com/faustyu/astrologya/internal/astro"
 	"github.com/faustyu/astrologya/internal/content"
 	"github.com/faustyu/astrologya/internal/external"
 	"github.com/faustyu/astrologya/internal/render"
 )
-
-type Sender interface {
-	SendHTML(ctx context.Context, chatID, text string) (int, error)
-	SendPhoto(ctx context.Context, chatID, caption, photoURL string) (int, error)
-}
 
 // SkySources — внешние источники для поста sky. Недоступность источника —
 // штатная ситуация: пост уходит без картинки или без Kp.
@@ -43,11 +33,14 @@ type Jobs interface {
 // AlertFunc доставляет сообщение админу в личку.
 type AlertFunc func(string)
 
+// orderButtonText — надпись на кнопке под постом канала.
+const orderButtonText = "🔮 Мой личный разбор"
+
 type Publisher struct {
 	ephe    *astro.Ephemeris
 	gen     *content.Generator
 	emoji   *render.EmojiRenderer
-	sender  Sender
+	posts   PostSender
 	jobs    Jobs
 	channel string
 	alert   AlertFunc
@@ -59,15 +52,26 @@ func NewPublisher(
 	ephe *astro.Ephemeris,
 	gen *content.Generator,
 	emoji *render.EmojiRenderer,
-	sender Sender,
+	posts PostSender,
 	jobs Jobs,
 	channel string,
 	alert AlertFunc,
 	sources SkySources,
 	botUser string,
 ) *Publisher {
-	return &Publisher{ephe: ephe, gen: gen, emoji: emoji, sender: sender,
+	return &Publisher{ephe: ephe, gen: gen, emoji: emoji, posts: posts,
 		jobs: jobs, channel: channel, alert: alert, sources: sources, botUser: botUser}
+}
+
+// channelButtons — кнопка на разборы под постом. Дублирует текстовый футер
+// намеренно: кнопку удобнее нажать, но при пересылке поста она теряется,
+// а строка с ссылкой остаётся.
+func (p *Publisher) channelButtons() []LinkButton {
+	link := render.BotOrderLink(p.botUser)
+	if link == "" {
+		return nil
+	}
+	return []LinkButton{{Text: orderButtonText, URL: link}}
 }
 
 // PublishDaily считает небо, генерирует тексты и постит в канал.
@@ -120,11 +124,11 @@ func (p *Publisher) claim(ctx context.Context, kind string, day time.Time, run f
 // buildDaily собирает текст главного поста. Один и тот же путь работает и
 // для публикации, и для превью — иначе превью показывало бы не то, что
 // выйдет в канал.
-func (p *Publisher) buildDaily(ctx context.Context, day time.Time) (astro.Snapshot, render.DailyContent, string, error) {
+func (p *Publisher) buildDaily(ctx context.Context, day time.Time) (string, error) {
 	snapshot, err := p.ephe.DailySnapshot(day, astro.Moscow)
 	if err != nil {
 		p.alert(fmt.Sprintf("Расчёт эфемерид упал на %s: %v", day.Format("02.01.2006"), err))
-		return astro.Snapshot{}, render.DailyContent{}, "", fmt.Errorf("bot: snapshot: %w", err)
+		return "", fmt.Errorf("bot: snapshot: %w", err)
 	}
 
 	// Отказ модели не отменяет пост: астрономия посчитана локально.
@@ -136,7 +140,7 @@ func (p *Publisher) buildDaily(ctx context.Context, day time.Time) (astro.Snapsh
 		daily = content.FallbackContent(snapshot)
 	}
 
-	text, err := render.RenderDaily(snapshot, daily, p.emoji)
+	text, err := render.RenderDaily(snapshot, daily, p.emoji, p.botUser)
 	if errors.Is(err, render.ErrTooLong) {
 		// Модель написала больше, чем влезает в сообщение. Пропускать из-за
 		// этого день нельзя, а резервный текст короткий по построению.
@@ -144,48 +148,21 @@ func (p *Publisher) buildDaily(ctx context.Context, day time.Time) (astro.Snapsh
 			day.Format("02.01.2006"), err))
 		slog.Warn("generated post too long; falling back to template", "err", err)
 
-		daily = content.FallbackContent(snapshot)
-		text, err = render.RenderDaily(snapshot, daily, p.emoji)
+		text, err = render.RenderDaily(snapshot, content.FallbackContent(snapshot), p.emoji, p.botUser)
 	}
 	if err != nil {
 		p.alert(fmt.Sprintf("Рендер поста упал на %s: %v", day.Format("02.01.2006"), err))
-		return astro.Snapshot{}, render.DailyContent{}, "", fmt.Errorf("bot: render: %w", err)
+		return "", fmt.Errorf("bot: render: %w", err)
 	}
-	return snapshot, daily, text, nil
+	return text, nil
 }
 
 func (p *Publisher) publishDaily(ctx context.Context, day time.Time) error {
-	snapshot, daily, text, err := p.buildDaily(ctx, day)
+	text, err := p.buildDaily(ctx, day)
 	if err != nil {
 		return err
 	}
-
-	messageID, err := p.sender.SendHTML(ctx, p.channel, text)
-	if err != nil {
-		// Custom emoji запрещены ботам без юзернейма с Fragment.
-		// Отключаем их навсегда и пробуем ещё раз обычными символами.
-		if p.emoji.Enabled() {
-			slog.Warn("send failed with premium emoji; disabling them", "err", err)
-			p.emoji.Disable()
-			p.alert("Premium-эмодзи отклонены Telegram, переключился на обычные.")
-
-			if text, err = render.RenderDaily(snapshot, daily, p.emoji); err != nil {
-				return fmt.Errorf("bot: re-render: %w", err)
-			}
-			messageID, err = p.sender.SendHTML(ctx, p.channel, text)
-		}
-		if err != nil {
-			p.alert(fmt.Sprintf("Не смог опубликовать пост на %s: %v",
-				day.Format("02.01.2006"), err))
-			return fmt.Errorf("bot: send: %w", err)
-		}
-	}
-
-	if err := p.jobs.SavePost(ctx, "daily", day, messageID, 0); err != nil {
-		slog.Error("save post failed", "err", err)
-	}
-	slog.Info("daily post published", "date", day.Format("2006-01-02"), "message_id", messageID)
-	return nil
+	return p.publish(ctx, "daily", day, text, "")
 }
 
 // buildSky собирает пост sky тем же путём, что и публикация.
@@ -218,13 +195,13 @@ func (p *Publisher) buildSky(ctx context.Context, day time.Time) (render.SkyCont
 		sky = content.FallbackSky(snapshot, apod, kp)
 	}
 
-	caption, err := render.RenderSky(sky, p.emoji)
+	caption, err := render.RenderSky(sky, p.emoji, p.botUser)
 	if errors.Is(err, render.ErrTooLong) {
 		p.alert(fmt.Sprintf("Текст sky на %s не влез в лимит (%v). Публикую резервный.",
 			day.Format("02.01.2006"), err))
 		slog.Warn("generated sky too long; falling back to template", "err", err)
 		sky = content.FallbackSky(snapshot, apod, kp)
-		caption, err = render.RenderSky(sky, p.emoji)
+		caption, err = render.RenderSky(sky, p.emoji, p.botUser)
 	}
 	if err != nil {
 		p.alert(fmt.Sprintf("Рендер sky упал на %s: %v", day.Format("02.01.2006"), err))
@@ -239,25 +216,19 @@ func (p *Publisher) publishSky(ctx context.Context, day time.Time) error {
 		return err
 	}
 
-	messageID, err := p.sendPost(ctx, caption, sky.Photo)
-	if err != nil {
-		p.alert(fmt.Sprintf("Не смог опубликовать sky на %s: %v", day.Format("02.01.2006"), err))
-		return fmt.Errorf("bot: send sky: %w", err)
+	var photo string
+	if sky.Photo != nil {
+		photo = sky.Photo.URL
 	}
-
-	if err := p.jobs.SavePost(ctx, "sky", day, messageID, 0); err != nil {
-		slog.Error("save post failed", "err", err)
-	}
-	slog.Info("sky post published", "date", day.Format("2006-01-02"), "message_id", messageID)
-	return nil
+	return p.publish(ctx, "sky", day, caption, photo)
 }
 
 // buildEvening собирает вечерний пост тем же путём, что и публикация.
-func (p *Publisher) buildEvening(ctx context.Context, day time.Time) (astro.Snapshot, render.EveningContent, string, error) {
+func (p *Publisher) buildEvening(ctx context.Context, day time.Time) (string, error) {
 	snapshot, err := p.ephe.DailySnapshot(day, astro.Moscow)
 	if err != nil {
 		p.alert(fmt.Sprintf("Расчёт эфемерид упал на %s: %v", day.Format("02.01.2006"), err))
-		return astro.Snapshot{}, render.EveningContent{}, "", fmt.Errorf("bot: snapshot: %w", err)
+		return "", fmt.Errorf("bot: snapshot: %w", err)
 	}
 
 	evening, err := p.gen.Evening(ctx, snapshot)
@@ -273,149 +244,38 @@ func (p *Publisher) buildEvening(ctx context.Context, day time.Time) (astro.Snap
 		p.alert(fmt.Sprintf("Текст evening на %s не влез в лимит (%v). Публикую резервный.",
 			day.Format("02.01.2006"), err))
 		slog.Warn("generated evening too long; falling back to template", "err", err)
-		evening = content.FallbackEvening(snapshot)
-		text, err = render.RenderEvening(snapshot, evening, p.emoji, p.botUser)
+		text, err = render.RenderEvening(snapshot, content.FallbackEvening(snapshot), p.emoji, p.botUser)
 	}
 	if err != nil {
 		p.alert(fmt.Sprintf("Рендер evening упал на %s: %v", day.Format("02.01.2006"), err))
-		return astro.Snapshot{}, render.EveningContent{}, "", fmt.Errorf("bot: render evening: %w", err)
+		return "", fmt.Errorf("bot: render evening: %w", err)
 	}
-	return snapshot, evening, text, nil
+	return text, nil
 }
 
 func (p *Publisher) publishEvening(ctx context.Context, day time.Time) error {
-	snapshot, evening, text, err := p.buildEvening(ctx, day)
+	text, err := p.buildEvening(ctx, day)
 	if err != nil {
 		return err
 	}
+	return p.publish(ctx, "evening", day, text, "")
+}
 
-	messageID, err := p.sender.SendHTML(ctx, p.channel, text)
+// publish отправляет готовый пост и записывает его. Откат premium-эмодзи
+// живёт в отправителе — здесь про них знать не нужно.
+func (p *Publisher) publish(ctx context.Context, kind string, day time.Time, text, photoURL string) error {
+	messageID, err := p.posts.SendPost(ctx, p.channel, text, photoURL, p.channelButtons())
 	if err != nil {
-		if p.emoji.Enabled() {
-			slog.Warn("send failed with premium emoji; disabling them", "err", err)
-			p.emoji.Disable()
-			p.alert("Premium-эмодзи отклонены Telegram, переключился на обычные.")
-
-			if text, err = render.RenderEvening(snapshot, evening, p.emoji, p.botUser); err != nil {
-				return fmt.Errorf("bot: re-render: %w", err)
-			}
-			messageID, err = p.sender.SendHTML(ctx, p.channel, text)
-		}
-		if err != nil {
-			p.alert(fmt.Sprintf("Не смог опубликовать evening на %s: %v",
-				day.Format("02.01.2006"), err))
-			return fmt.Errorf("bot: send evening: %w", err)
-		}
+		p.alert(fmt.Sprintf("Не смог опубликовать %s на %s: %v",
+			kind, day.Format("02.01.2006"), err))
+		return fmt.Errorf("bot: send %s: %w", kind, err)
 	}
 
-	if err := p.jobs.SavePost(ctx, "evening", day, messageID, 0); err != nil {
+	if err := p.jobs.SavePost(ctx, kind, day, messageID, 0); err != nil {
 		slog.Error("save post failed", "err", err)
 	}
-	slog.Info("evening post published", "date", day.Format("2006-01-02"), "message_id", messageID)
+	slog.Info("post published", "kind", kind, "date", day.Format("2006-01-02"), "message_id", messageID)
 	return nil
-}
-
-// sendPost отправляет пост либо с фото, либо текстом. Premium-эмодзи при
-// отказе отключаются и отправка повторяется обычными символами.
-func (p *Publisher) sendPost(ctx context.Context, caption string, photo *render.PhotoRef) (int, error) {
-	send := func(text string) (int, error) {
-		if photo != nil {
-			return p.sender.SendPhoto(ctx, p.channel, text, photo.URL)
-		}
-		return p.sender.SendHTML(ctx, p.channel, text)
-	}
-
-	messageID, err := send(caption)
-	if err == nil || !p.emoji.Enabled() {
-		return messageID, err
-	}
-
-	slog.Warn("send failed with premium emoji; disabling them", "err", err)
-	p.emoji.Disable()
-	p.alert("Premium-эмодзи отклонены Telegram, переключился на обычные.")
-	return send(caption)
-}
-
-// namedReader даёт telego имя файла для документа, собранного в памяти.
-type namedReader struct {
-	*bytes.Reader
-	name string
-}
-
-func (n namedReader) Name() string { return n.name }
-
-// TelegramSender — боевая реализация Sender поверх telego.
-type TelegramSender struct{ bot *telego.Bot }
-
-func NewTelegramSender(b *telego.Bot) *TelegramSender { return &TelegramSender{bot: b} }
-
-// ResolveChatID различает канал по юзернейму и личный чат по числовому id.
-func ResolveChatID(v string) (telego.ChatID, error) {
-	if strings.HasPrefix(v, "@") {
-		return telego.ChatID{Username: v}, nil
-	}
-	id, err := strconv.ParseInt(v, 10, 64)
-	if err != nil {
-		return telego.ChatID{}, fmt.Errorf("bot: chat id %q is neither @username nor a number", v)
-	}
-	return telego.ChatID{ID: id}, nil
-}
-
-func (s *TelegramSender) SendHTML(ctx context.Context, chatID, text string) (int, error) {
-	target, err := ResolveChatID(chatID)
-	if err != nil {
-		return 0, err
-	}
-
-	msg, err := s.bot.SendMessage(ctx, &telego.SendMessageParams{
-		ChatID:             target,
-		Text:               text,
-		ParseMode:          telego.ModeHTML,
-		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
-	})
-	if err != nil {
-		return 0, err
-	}
-	return msg.MessageID, nil
-}
-
-// SendDocument отправляет файл из памяти с HTML-подписью: PDF собирается
-// на лету и на диск не кладётся.
-func (s *TelegramSender) SendDocument(ctx context.Context, chatID, caption, filename string, data []byte) (int, error) {
-	target, err := ResolveChatID(chatID)
-	if err != nil {
-		return 0, err
-	}
-
-	msg, err := s.bot.SendDocument(ctx, &telego.SendDocumentParams{
-		ChatID:    target,
-		Document:  telego.InputFile{File: namedReader{Reader: bytes.NewReader(data), name: filename}},
-		Caption:   caption,
-		ParseMode: telego.ModeHTML,
-	})
-	if err != nil {
-		return 0, err
-	}
-	return msg.MessageID, nil
-}
-
-// SendPhoto отправляет фото с HTML-подписью по URL.
-func (s *TelegramSender) SendPhoto(ctx context.Context, chatID, caption, photoURL string) (int, error) {
-	target, err := ResolveChatID(chatID)
-	if err != nil {
-		return 0, err
-	}
-
-	msg, err := s.bot.SendPhoto(ctx, &telego.SendPhotoParams{
-		ChatID:    target,
-		Photo:     telego.InputFile{URL: photoURL},
-		Caption:   caption,
-		ParseMode: telego.ModeHTML,
-	})
-	if err != nil {
-		return 0, err
-	}
-	return msg.MessageID, nil
 }
 
 // PostKinds — типы постов канала. Порядок задаёт вид в подсказках админки.
@@ -428,14 +288,12 @@ func (p *Publisher) Preview(ctx context.Context, kind string, date time.Time) (s
 
 	switch kind {
 	case "daily":
-		_, _, text, err := p.buildDaily(ctx, day)
-		return text, err
+		return p.buildDaily(ctx, day)
 	case "sky":
 		_, caption, err := p.buildSky(ctx, day)
 		return caption, err
 	case "evening":
-		_, _, text, err := p.buildEvening(ctx, day)
-		return text, err
+		return p.buildEvening(ctx, day)
 	}
 	return "", fmt.Errorf("bot: unknown post kind %q", kind)
 }

@@ -224,7 +224,7 @@ func TestLengthBudgetFitsTelegramLimit(t *testing.T) {
 		c.Signs[i] = strings.Repeat("я", maxSignRunes)
 	}
 
-	text, err := render.RenderDaily(testSnapshot(), c, render.NewEmojiRenderer(true))
+	text, err := render.RenderDaily(testSnapshot(), c, render.NewEmojiRenderer(true), "@astro_bot")
 	if err != nil {
 		t.Fatalf("a payload at the declared budget must render: %v", err)
 	}

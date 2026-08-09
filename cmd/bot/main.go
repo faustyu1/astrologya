@@ -86,7 +86,10 @@ func run() error {
 
 	guard.SetNotify(alert)
 
-	sender := bot.NewTelegramSender(tgBot)
+	// Один рендерер эмодзи на процесс: отказ Telegram гасит premium сразу
+	// везде, иначе часть отправок продолжила бы биться о тот же запрет.
+	emoji := render.NewEmojiRenderer(cfg.PremiumEmoji)
+	sender := bot.NewTelegramSender(tgBot).WithPremium(emoji, alert)
 
 	// Внешние источники sky-поста. Без ключа NASA картинки не будет, но пост
 	// выйдет — APOD в пайплайне опционален.
@@ -101,7 +104,7 @@ func run() error {
 	publisher := bot.NewPublisher(
 		ephe,
 		content.NewGenerator(guard),
-		render.NewEmojiRenderer(cfg.PremiumEmoji),
+		emoji,
 		sender,
 		st,
 		cfg.TelegramChannel,
@@ -131,7 +134,7 @@ func run() error {
 		return err
 	}
 	subscriber := orders.NewSubscriber(ephe, content.NewGenerator(guard), st, st, sender,
-		render.NewEmojiRenderer(cfg.PremiumEmoji), alert, astro.Moscow.TZ)
+		emoji, alert, astro.Moscow.TZ)
 	if err := sch.AddDaily(ctx, "sub_daily", cfg.SubDailyTime, subscriber.SendDaily); err != nil {
 		return err
 	}
@@ -143,12 +146,17 @@ func run() error {
 	fsm := bot.NewFSM(external.NewNominatimClient(nominatimUserAgent, nil), zones)
 
 	storeAdapter := &storeAdapter{store: st}
-	flow := bot.NewOrderFlow(storeAdapter, bot.NewTelegoUI(tgBot), sender)
+	ui := bot.NewTelegoUI(tgBot).WithPremium(emoji, alert)
+	flow := bot.NewOrderFlow(storeAdapter, ui, sender)
+	menu := bot.NewMenu(ui, storeAdapter, emoji,
+		cfg.TelegramChannel, cfg.TelegramBotUsername, flow.CatalogScreen)
 	owner := admin.New(cfg.AdminTelegramID, cfg.TelegramChannel, st, publisher, sender,
 		bot.NewMemberCounter(tgBot), cfg.OpenRouterDailyLimit, astro.Moscow.TZ)
 
-	handler := bot.NewHandler(tgBot, sender, cfg.TelegramChannel, cfg.TelegramBotUsername,
-		fsm, storeAdapter, flow).WithAdmin(owner)
+	handler := bot.NewHandler(tgBot, sender, ui, menu, fsm, storeAdapter, flow).WithAdmin(owner)
+	if err := handler.SetupCommands(ctx); err != nil {
+		slog.Error("setting the command list failed", "err", err)
+	}
 	go func() {
 		if err := handler.Run(ctx); err != nil {
 			slog.Error("update polling stopped", "err", err)
@@ -159,7 +167,7 @@ func run() error {
 	// Очередь разборов: расчёт идёт минутами, поэтому она живёт отдельно от
 	// поллинга и от расписания постов.
 	worker := orders.NewWorker(ephe, content.NewGenerator(guard), st, sender,
-		render.NewEmojiRenderer(cfg.PremiumEmoji), alert)
+		emoji, alert)
 	go worker.Run(ctx, cfg.OrderWorkerInterval)
 
 	slog.Info("bot started", "channel", cfg.TelegramChannel,

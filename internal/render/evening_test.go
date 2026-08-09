@@ -30,7 +30,8 @@ func TestRenderEveningIncludesCardAndMood(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderEvening: %v", err)
 	}
-	for _, want := range []string{"XVI Башня", "Резкие перемены", "14 лунный день", "Стрельце", "Завтра выдохни", "@astro_bot"} {
+	for _, want := range []string{"XVI Башня", "Резкие перемены", "14 лунный день",
+		"Стрельце", "Завтра выдохни", BotOrderLink("@astro_bot")} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output is missing %q\n---\n%s", want, got)
 		}
@@ -59,7 +60,7 @@ func TestRenderEveningOmitsCTAWhenNoBot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderEvening: %v", err)
 	}
-	if strings.Contains(got, "Персональный разбор") {
+	if strings.Contains(got, footerText) {
 		t.Error("CTA must be omitted when bot username is unknown")
 	}
 }

@@ -17,7 +17,7 @@ func testSkyContent() SkyContent {
 }
 
 func TestRenderSkyIncludesEventTitle(t *testing.T) {
-	got, err := RenderSky(testSkyContent(), NewEmojiRenderer(false))
+	got, err := RenderSky(testSkyContent(), NewEmojiRenderer(false), "@astro_bot")
 	if err != nil {
 		t.Fatalf("RenderSky: %v", err)
 	}
@@ -30,7 +30,7 @@ func TestRenderSkyIncludesEventTitle(t *testing.T) {
 }
 
 func TestRenderSkyShowsKpWhenPresent(t *testing.T) {
-	got, err := RenderSky(testSkyContent(), NewEmojiRenderer(false))
+	got, err := RenderSky(testSkyContent(), NewEmojiRenderer(false), "@astro_bot")
 	if err != nil {
 		t.Fatalf("RenderSky: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestRenderSkyOmitsKpWhenAbsent(t *testing.T) {
 	c.Kp = nil
 	c.KpComment = ""
 
-	got, err := RenderSky(c, NewEmojiRenderer(false))
+	got, err := RenderSky(c, NewEmojiRenderer(false), "@astro_bot")
 	if err != nil {
 		t.Fatalf("RenderSky: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestRenderSkyShowsPhotoCredit(t *testing.T) {
 	c := testSkyContent()
 	c.Photo = &PhotoRef{URL: "https://example.org/x.jpg", Credit: "NASA · Галактика"}
 
-	got, err := RenderSky(c, NewEmojiRenderer(false))
+	got, err := RenderSky(c, NewEmojiRenderer(false), "@astro_bot")
 	if err != nil {
 		t.Fatalf("RenderSky: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestRenderSkyEscapesText(t *testing.T) {
 	c := testSkyContent()
 	c.Text = "Луна <b>против</b> Солнца & звёзд"
 
-	got, err := RenderSky(c, NewEmojiRenderer(false))
+	got, err := RenderSky(c, NewEmojiRenderer(false), "@astro_bot")
 	if err != nil {
 		t.Fatalf("RenderSky: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestRenderSkyRejectsOverlongCaption(t *testing.T) {
 	c := testSkyContent()
 	c.Text = strings.Repeat("я", 1200)
 
-	_, err := RenderSky(c, NewEmojiRenderer(false))
+	_, err := RenderSky(c, NewEmojiRenderer(false), "@astro_bot")
 	if !errors.Is(err, ErrTooLong) {
 		t.Fatalf("err = %v, want ErrTooLong", err)
 	}

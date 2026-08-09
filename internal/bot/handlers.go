@@ -10,28 +10,11 @@ import (
 	"github.com/mymmrac/telego"
 )
 
-// StartMessage — ответ на /start: витрина канала и вход в личные разборы.
-func StartMessage(channel string) string {
-	return fmt.Sprintf(
-		"🔮 <b>Привет.</b>\n\n"+
-			"Каждое утро в %s выходит гороскоп на день — не переписанный откуда-то, "+
-			"а собранный по реальным положениям планет: аспекты, фаза Луны, "+
-			"лунный день, восход и закат считаются на момент публикации.\n\n"+
-			"Подпишись, чтобы читать по утрам.\n\n"+
-			"<b>Личные разборы</b> считаются по твоей карте рождения:\n"+
-			"/birthday — оставить дату, время и место рождения;\n"+
-			"/order — выбрать разбор, первый прогноз бесплатный;\n"+
-			"/invite — позвать друзей и получить карту бесплатно;\n"+
-			"/delete_me — удалить все свои данные.",
-		channel)
-}
-
 // BirthStore — та часть хранилища, которая нужна диалогу о рождении и
 // проверке доступа.
 type BirthStore interface {
 	CreateUser(ctx context.Context, tgID int64, username, firstName string) (int64, error)
 	SaveBirth(ctx context.Context, userID int64, b BirthData) (int64, error)
-	DeleteUser(ctx context.Context, tgID int64) error
 	IsBanned(ctx context.Context, tgID int64) (bool, error)
 	// LinkReferral связывает приглашённого с пригласившим по внутренним id.
 	LinkReferral(ctx context.Context, inviterID, inviteeID int64) error
@@ -45,25 +28,47 @@ type AdminCommands interface {
 	Handle(ctx context.Context, tgID, chatID int64, text string) bool
 }
 
+// UI — то, что нужно обработчику: экраны и ответы на нажатия кнопок.
+type UI interface {
+	MenuUI
+	AnswerCallback(ctx context.Context, queryID string) error
+}
+
 // referralPrefix — параметр диплинка приглашения: t.me/bot?start=ref_<id>.
 const referralPrefix = "ref_"
+
+// fsmPrefix помечает кнопки диалога о данных рождения. В callback_data
+// уезжает сам текст ответа, поэтому машина состояний остаётся текстовой и
+// про кнопки не знает.
+const fsmPrefix = "fsm:"
 
 // BannedMessage — единственное, что видит забаненный после возврата.
 const BannedMessage = "После возврата платежа доступ к разборам закрыт. " +
 	"Если это ошибка — напиши владельцу канала."
 
-// Handler принимает личные сообщения: команды и FSM-диалог. Публикация в
-// канал живёт отдельно и от этого цикла не зависит: упавший поллинг не
-// должен ломать расписание.
+// commandScreens — команды, оставшиеся работать без подсказок. В меню
+// Telegram их нет, но диплинки из уже опубликованных постов и набранные
+// вручную команды по-прежнему открывают нужный экран.
+var commandScreens = map[string]string{
+	"/order":     screenCatalog,
+	"/buy":       screenCatalog,
+	"/invite":    screenInvite,
+	"/delete_me": screenDelete,
+	"/help":      screenHelp,
+}
+
+// Handler принимает личные сообщения: кнопки меню и диалог о рождении.
+// Публикация в канал живёт отдельно и от этого цикла не зависит: упавший
+// поллинг не должен ломать расписание.
 type Handler struct {
-	bot     *telego.Bot
-	sender  Sender
-	channel string
-	fsm     *FSM
-	store   BirthStore
-	orders  *OrderFlow
-	botUser string
-	admin   AdminCommands
+	bot    *telego.Bot
+	sender Sender
+	ui     UI
+	menu   *Menu
+	fsm    *FSM
+	store  BirthStore
+	orders *OrderFlow
+	admin  AdminCommands
 }
 
 // WithAdmin подключает админские команды. Отдельным методом, чтобы владелец
@@ -73,11 +78,19 @@ func (h *Handler) WithAdmin(a AdminCommands) *Handler {
 	return h
 }
 
-func NewHandler(b *telego.Bot, s Sender, channel, botUser string,
+func NewHandler(b *telego.Bot, s Sender, ui UI, menu *Menu,
 	fsm *FSM, stores BirthStore, flow *OrderFlow,
 ) *Handler {
-	return &Handler{bot: b, sender: s, channel: channel, botUser: botUser,
+	return &Handler{bot: b, sender: s, ui: ui, menu: menu,
 		fsm: fsm, store: stores, orders: flow}
+}
+
+// SetupCommands оставляет в меню Telegram единственную команду: всё
+// остальное живёт на кнопках.
+func (h *Handler) SetupCommands(ctx context.Context) error {
+	return h.bot.SetMyCommands(ctx, &telego.SetMyCommandsParams{
+		Commands: []telego.BotCommand{{Command: "start", Description: "Открыть меню"}},
+	})
 }
 
 // Run читает апдейты, пока не закроется контекст.
@@ -102,7 +115,7 @@ func (h *Handler) Run(ctx context.Context) error {
 	return nil
 }
 
-// buyerOf собирает данные покупателя из сообщения.
+// buyerOf собирает данные пользователя из сообщения.
 func buyerOf(msg *telego.Message) Buyer {
 	return Buyer{
 		TelegramID: msg.From.ID,
@@ -112,19 +125,17 @@ func buyerOf(msg *telego.Message) Buyer {
 	}
 }
 
-// handleCallback обрабатывает нажатия кнопок меню товаров.
+// handleCallback разводит нажатия кнопок: переходы по меню, ответы диалога
+// о рождении и выбор товара.
 func (h *Handler) handleCallback(ctx context.Context, q *telego.CallbackQuery) {
-	if h.orders == nil || q.Message == nil {
+	if q.Message == nil {
 		return
 	}
 	// Telegram ждёт ответа на callback, иначе кнопка «крутится» у клиента.
-	if err := h.orders.ui.AnswerCallback(ctx, q.ID); err != nil {
-		slog.Error("answer callback failed", "err", err)
-	}
-
-	code, ok := strings.CutPrefix(q.Data, callbackPrefix)
-	if !ok {
-		return
+	if h.ui != nil {
+		if err := h.ui.AnswerCallback(ctx, q.ID); err != nil {
+			slog.Error("answer callback failed", "err", err)
+		}
 	}
 
 	buyer := Buyer{
@@ -133,9 +144,48 @@ func (h *Handler) handleCallback(ctx context.Context, q *telego.CallbackQuery) {
 		Username:   q.From.Username,
 		FirstName:  q.From.FirstName,
 	}
-	if err := h.orders.Select(ctx, buyer, code); err != nil {
-		slog.Error("product selection failed", "code", code, "err", err)
+	if h.banned(ctx, buyer.TelegramID) {
+		h.send(ctx, buyer.ChatID, BannedMessage)
+		return
 	}
+
+	switch {
+	case strings.HasPrefix(q.Data, navPrefix):
+		h.navigate(ctx, buyer, q.Message.GetMessageID(), q.Data)
+	case strings.HasPrefix(q.Data, fsmPrefix):
+		answer, _ := strings.CutPrefix(q.Data, fsmPrefix)
+		h.runFSM(ctx, buyer, answer)
+	case strings.HasPrefix(q.Data, callbackPrefix):
+		code, _ := strings.CutPrefix(q.Data, callbackPrefix)
+		if h.orders == nil {
+			return
+		}
+		if err := h.orders.Select(ctx, buyer, code); err != nil {
+			slog.Error("product selection failed", "code", code, "err", err)
+		}
+	}
+}
+
+// navigate переключает экран меню. Ввод данных рождения экраном не является:
+// это разговор, поэтому он начинается новым сообщением.
+func (h *Handler) navigate(ctx context.Context, b Buyer, messageID int, data string) {
+	if data == navPrefix+screenBirthNew {
+		h.startBirth(ctx, b)
+		return
+	}
+	if h.menu == nil {
+		return
+	}
+	if _, err := h.menu.Navigate(ctx, b, messageID, data); err != nil {
+		slog.Error("menu navigation failed", "data", data, "err", err)
+	}
+}
+
+// startBirth начинает сбор данных рождения с чистого листа: кнопка должна
+// открывать диалог заново, а не подхватывать брошенный на середине.
+func (h *Handler) startBirth(ctx context.Context, b Buyer) {
+	h.fsm.Reset(b.TelegramID)
+	h.runFSM(ctx, b, "")
 }
 
 // handlePreCheckout подтверждает счёт до списания звёзд.
@@ -166,81 +216,76 @@ func (h *Handler) handleMessage(ctx context.Context, msg *telego.Message) {
 		return
 	}
 
-	// Отсекаем суффикс вида /start@my_bot, который добавляют клиенты.
-	name, _, _ := strings.Cut(command[0], "@")
-
 	// Админские команды разбираются первыми: владелец не банится и в
 	// обычные ветки обработки не проваливается.
 	if h.admin != nil && h.admin.Handle(ctx, msg.From.ID, msg.Chat.ID, msg.Text) {
 		return
 	}
 
+	// Отсекаем суффикс вида /start@my_bot, который добавляют клиенты.
+	name, _, _ := strings.Cut(command[0], "@")
+	buyer := buyerOf(msg)
+
 	// После возврата платежа доступ закрыт: работает только /start, чтобы
 	// человек видел причину, а не молчание бота.
-	if name != "/start" && h.banned(ctx, msg.From.ID) {
-		h.send(ctx, msg.Chat.ID, BannedMessage)
+	if h.banned(ctx, buyer.TelegramID) {
+		h.send(ctx, buyer.ChatID, BannedMessage)
 		return
 	}
 
-	var reply string
-	switch name {
-	case "/start", "/help":
-		if h.banned(ctx, msg.From.ID) {
-			reply = BannedMessage
-			break
-		}
-		// Диплинк из поста: t.me/bot?start=order открывает каталог сразу.
-		if len(command) > 1 && command[1] == "order" && h.orders != nil {
-			if err := h.orders.ShowMenu(ctx, msg.Chat.ID); err != nil {
-				slog.Error("order menu failed", "err", err)
-			}
-			return
-		}
-		// Диплинк приглашения: t.me/bot?start=ref_<id>.
-		if len(command) > 1 {
-			h.linkReferral(ctx, msg, command[1])
-		}
-		reply = StartMessage(h.channel)
-	case "/invite":
-		reply = h.inviteMessage(ctx, msg)
-	case "/birthday":
-		// Входим в FSM сбора данных рождения.
-		h.runFSM(ctx, msg)
+	if name == "/start" {
+		h.start(ctx, buyer, command[1:])
 		return
-	case "/delete_me":
-		h.deleteMe(ctx, msg)
+	}
+	// Команда без подсказки в меню — открываем соответствующий экран.
+	if name == "/birthday" {
+		h.startBirth(ctx, buyer)
 		return
-	case "/order", "/buy":
-		if h.orders == nil {
-			reply = "Разборы пока недоступны."
-			break
-		}
-		if err := h.orders.ShowMenu(ctx, msg.Chat.ID); err != nil {
-			slog.Error("order menu failed", "err", err)
-		}
-		return
-	default:
-		// Незавершённый диалог о рождении важнее всего остального.
-		if h.fsm.Active(msg.From.ID) {
-			h.runFSM(ctx, msg)
-			return
-		}
-		// Товар мог попросить текст вопроса — тогда это он.
-		if h.orders != nil {
-			handled, err := h.orders.Question(ctx, buyerOf(msg), msg.Text)
-			if err != nil {
-				slog.Error("question handling failed", "err", err)
-			}
-			if handled {
-				return
-			}
-		}
-		h.runFSM(ctx, msg)
+	}
+	if screen, ok := commandScreens[name]; ok {
+		h.open(ctx, buyer, screen)
 		return
 	}
 
-	if _, err := h.sender.SendHTML(ctx, fmt.Sprintf("%d", msg.Chat.ID), reply); err != nil {
-		slog.Error("reply failed", "chat_id", msg.Chat.ID, "err", err)
+	// Незавершённый диалог о рождении важнее всего остального.
+	if h.fsm.Active(buyer.TelegramID) {
+		h.runFSM(ctx, buyer, msg.Text)
+		return
+	}
+	// Товар мог попросить текст вопроса — тогда это он.
+	if h.orders != nil {
+		handled, err := h.orders.Question(ctx, buyer, msg.Text)
+		if err != nil {
+			slog.Error("question handling failed", "err", err)
+		}
+		if handled {
+			return
+		}
+	}
+	// Свободный текст боту не адресован: показываем меню, чтобы человек не
+	// гадал, что сказать.
+	h.open(ctx, buyer, screenMain)
+}
+
+// start обрабатывает /start вместе с диплинками из постов и приглашений.
+func (h *Handler) start(ctx context.Context, b Buyer, args []string) {
+	if len(args) > 0 {
+		if args[0] == "order" {
+			h.open(ctx, b, screenCatalog)
+			return
+		}
+		h.linkReferral(ctx, b, args[0])
+	}
+	h.open(ctx, b, screenMain)
+}
+
+// open показывает экран меню новым сообщением.
+func (h *Handler) open(ctx context.Context, b Buyer, screen string) {
+	if h.menu == nil {
+		return
+	}
+	if err := h.menu.Open(ctx, b, screen); err != nil {
+		slog.Error("opening the menu failed", "screen", screen, "err", err)
 	}
 }
 
@@ -259,7 +304,7 @@ func (h *Handler) banned(ctx context.Context, tgID int64) bool {
 }
 
 // linkReferral привязывает пришедшего по ссылке к пригласившему.
-func (h *Handler) linkReferral(ctx context.Context, msg *telego.Message, param string) {
+func (h *Handler) linkReferral(ctx context.Context, b Buyer, param string) {
 	if h.store == nil {
 		return
 	}
@@ -272,7 +317,7 @@ func (h *Handler) linkReferral(ctx context.Context, msg *telego.Message, param s
 		return
 	}
 
-	inviteeID, err := h.store.CreateUser(ctx, msg.From.ID, msg.From.Username, msg.From.FirstName)
+	inviteeID, err := h.store.CreateUser(ctx, b.TelegramID, b.Username, b.FirstName)
 	if err != nil {
 		slog.Error("create user failed", "err", err)
 		return
@@ -282,24 +327,6 @@ func (h *Handler) linkReferral(ctx context.Context, msg *telego.Message, param s
 	if err := h.store.LinkReferral(ctx, inviterID, inviteeID); err != nil {
 		slog.Info("referral not linked", "inviter", inviterID, "invitee", inviteeID, "reason", err)
 	}
-}
-
-// inviteMessage выдаёт персональную ссылку приглашения.
-func (h *Handler) inviteMessage(ctx context.Context, msg *telego.Message) string {
-	if h.store == nil || h.botUser == "" {
-		return "Приглашения пока недоступны."
-	}
-	userID, err := h.store.CreateUser(ctx, msg.From.ID, msg.From.Username, msg.From.FirstName)
-	if err != nil {
-		slog.Error("create user failed", "err", err)
-		return "Не смог собрать ссылку, попробуй позже."
-	}
-
-	link := fmt.Sprintf("https://t.me/%s?start=%s%d",
-		strings.TrimPrefix(h.botUser, "@"), referralPrefix, userID)
-	return fmt.Sprintf(
-		"Приводи друзей: трое, кто дойдёт до первого разбора, "+
-			"открывают тебе натальную карту бесплатно.\n\n<code>%s</code>", link)
 }
 
 // handleRefund закрывает доступ после возврата звёзд (спека §7.2).
@@ -322,22 +349,22 @@ func (h *Handler) send(ctx context.Context, chatID int64, text string) {
 	}
 }
 
-// runFSM прогоняет сообщение через диалог о данных рождения и, если данные
+// runFSM прогоняет ответ через диалог о данных рождения и, если данные
 // собраны, возвращает человека к товару, который он выбирал до этого.
-func (h *Handler) runFSM(ctx context.Context, msg *telego.Message) {
-	r, err := h.fsm.Handle(ctx, msg.From.ID, msg.Text)
+func (h *Handler) runFSM(ctx context.Context, b Buyer, text string) {
+	r, err := h.fsm.Handle(ctx, b.TelegramID, text)
 	if err != nil {
 		slog.Error("birth dialog failed", "err", err)
 		return
 	}
-	h.sendReply(ctx, msg.Chat.ID, r)
+	h.sendReply(ctx, b.ChatID, r)
 	if !r.Done {
 		return
 	}
 
-	h.saveBirth(ctx, msg, r.Data)
+	h.saveBirth(ctx, b, r.Data)
 	if h.orders != nil {
-		if err := h.orders.Resume(ctx, buyerOf(msg)); err != nil {
+		if err := h.orders.Resume(ctx, b); err != nil {
 			slog.Error("resuming the order failed", "err", err)
 		}
 	}
@@ -356,42 +383,34 @@ func (h *Handler) handlePayment(ctx context.Context, msg *telego.Message) {
 	}
 }
 
-// sendReply отправляет ответ FSM, при необходимости с клавиатурой.
+// sendReply отправляет ответ диалога о рождении. Варианты ответа уезжают
+// inline-кнопками, а из шага без вариантов всегда есть выход в меню.
 func (h *Handler) sendReply(ctx context.Context, chatID int64, r Reply) {
-	params := &telego.SendMessageParams{
-		ChatID:    telego.ChatID{ID: chatID},
-		Text:      r.Text,
-		ParseMode: telego.ModeHTML,
+	rows := make([][]MenuButton, 0, len(r.Buttons)+1)
+	for _, b := range r.Buttons {
+		rows = append(rows, []MenuButton{{Text: b, Data: fsmPrefix + b}})
 	}
-	if len(r.Buttons) > 0 {
-		rows := make([]telego.KeyboardButton, 0, len(r.Buttons))
-		for _, b := range r.Buttons {
-			rows = append(rows, telego.KeyboardButton{Text: b})
-		}
-		params.ReplyMarkup = &telego.ReplyKeyboardMarkup{
-			Keyboard:              [][]telego.KeyboardButton{rows},
-			ResizeKeyboard:        true,
-			OneTimeKeyboard:       true,
-			InputFieldPlaceholder: "Ответ…",
-		}
+	if len(r.Buttons) == 0 {
+		rows = append(rows, []MenuButton{{Text: "🏠 В меню", Data: navPrefix + screenMain}})
 	}
-	if _, err := h.bot.SendMessage(ctx, params); err != nil {
+
+	if h.ui == nil {
+		h.send(ctx, chatID, r.Text)
+		return
+	}
+	if _, err := h.ui.SendScreen(ctx, chatID, Screen{Text: r.Text, Rows: rows}); err != nil {
 		slog.Error("reply failed", "chat_id", chatID, "err", err)
 	}
 }
 
 // saveBirth создаёт пользователя при необходимости и сохраняет карту рождения.
-func (h *Handler) saveBirth(ctx context.Context, msg *telego.Message, data BirthData) {
+func (h *Handler) saveBirth(ctx context.Context, b Buyer, data BirthData) {
 	if h.store == nil {
 		slog.Warn("no store wired; birth data not persisted")
 		return
 	}
 
-	username := ""
-	if msg.From.Username != "" {
-		username = msg.From.Username
-	}
-	userID, err := h.store.CreateUser(ctx, msg.From.ID, username, msg.From.FirstName)
+	userID, err := h.store.CreateUser(ctx, b.TelegramID, b.Username, b.FirstName)
 	if err != nil {
 		slog.Error("create user failed", "err", err)
 		return
@@ -399,15 +418,4 @@ func (h *Handler) saveBirth(ctx context.Context, msg *telego.Message, data Birth
 	if _, err := h.store.SaveBirth(ctx, userID, data); err != nil {
 		slog.Error("save birth failed", "err", err)
 	}
-}
-
-// deleteMe удаляет пользователя и все его данные каскадом.
-func (h *Handler) deleteMe(ctx context.Context, msg *telego.Message) {
-	if h.store != nil {
-		if err := h.store.DeleteUser(ctx, msg.From.ID); err != nil {
-			h.sendReply(ctx, msg.Chat.ID, Reply{Text: "Не смог удалить данные, попробуй позже."})
-			return
-		}
-	}
-	h.sendReply(ctx, msg.Chat.ID, Reply{Text: "Твои данные удалены. Чтобы заново — /birthday."})
 }

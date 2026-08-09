@@ -29,7 +29,7 @@ type SkyContent struct {
 
 // RenderSky собирает HTML-подпись поста sky. Подпись лимитирована 1024
 // символами — это потолок Telegram для подписи к фото.
-func RenderSky(c SkyContent, e *EmojiRenderer) (string, error) {
+func RenderSky(c SkyContent, e *EmojiRenderer, botUsername string) (string, error) {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "🌌 <b>Событие дня</b>\n\n")
@@ -45,8 +45,10 @@ func RenderSky(c SkyContent, e *EmojiRenderer) (string, error) {
 	}
 
 	if c.Photo != nil {
-		fmt.Fprintf(&b, "\n\n📷 %s", html.EscapeString(c.Photo.Credit))
+		fmt.Fprintf(&b, "\n\n%s %s", e.Render("media"), html.EscapeString(c.Photo.Credit))
 	}
+
+	b.WriteString(ChannelFooter(e, botUsername))
 
 	out := b.String()
 	if n := len([]rune(out)); n > PhotoCaptionLimit {

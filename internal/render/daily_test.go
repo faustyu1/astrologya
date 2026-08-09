@@ -32,7 +32,7 @@ func testContent() DailyContent {
 }
 
 func TestRenderDailyIncludesAllTwelveSigns(t *testing.T) {
-	got, err := RenderDaily(testSnapshot(), testContent(), NewEmojiRenderer(false))
+	got, err := RenderDaily(testSnapshot(), testContent(), NewEmojiRenderer(false), "@astro_bot")
 	if err != nil {
 		t.Fatalf("RenderDaily: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestRenderDailyIncludesAllTwelveSigns(t *testing.T) {
 }
 
 func TestRenderDailyUsesExpandableBlockquote(t *testing.T) {
-	got, err := RenderDaily(testSnapshot(), testContent(), NewEmojiRenderer(false))
+	got, err := RenderDaily(testSnapshot(), testContent(), NewEmojiRenderer(false), "@astro_bot")
 	if err != nil {
 		t.Fatalf("RenderDaily: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestRenderDailyUsesExpandableBlockquote(t *testing.T) {
 }
 
 func TestRenderDailyShowsFooterFacts(t *testing.T) {
-	got, err := RenderDaily(testSnapshot(), testContent(), NewEmojiRenderer(false))
+	got, err := RenderDaily(testSnapshot(), testContent(), NewEmojiRenderer(false), "@astro_bot")
 	if err != nil {
 		t.Fatalf("RenderDaily: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestRenderDailyEscapesUserText(t *testing.T) {
 	c := testContent()
 	c.General = "Марс <b>против</b> Сатурна & Луны"
 
-	got, err := RenderDaily(testSnapshot(), c, NewEmojiRenderer(false))
+	got, err := RenderDaily(testSnapshot(), c, NewEmojiRenderer(false), "@astro_bot")
 	if err != nil {
 		t.Fatalf("RenderDaily: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestRenderDailyRejectsOverlongText(t *testing.T) {
 		c.Signs[i] = strings.Repeat("я", 400)
 	}
 
-	_, err := RenderDaily(testSnapshot(), c, NewEmojiRenderer(false))
+	_, err := RenderDaily(testSnapshot(), c, NewEmojiRenderer(false), "@astro_bot")
 	if !errors.Is(err, ErrTooLong) {
 		t.Fatalf("err = %v, want ErrTooLong", err)
 	}

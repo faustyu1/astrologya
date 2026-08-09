@@ -8,22 +8,6 @@ import (
 	"github.com/mymmrac/telego"
 )
 
-func TestStartMessageMentionsChannel(t *testing.T) {
-	got := StartMessage("@astrologyanescam")
-
-	if !strings.Contains(got, "@astrologyanescam") {
-		t.Errorf("start message must name the channel:\n%s", got)
-	}
-	// Обещание «на реальных данных» — единственное, что отличает канал от
-	// сотни других, поэтому в приветствии оно должно быть.
-	if !strings.Contains(got, "реальным положениям планет") {
-		t.Errorf("start message must state that the data is computed:\n%s", got)
-	}
-	if n := len([]rune(got)); n > 1024 {
-		t.Errorf("start message is %d runes; keep it short", n)
-	}
-}
-
 func TestResolveChatID(t *testing.T) {
 	channel, err := ResolveChatID("@astrologyanescam")
 	if err != nil {
@@ -67,8 +51,6 @@ func (f *fakeBirthStore) SaveBirth(context.Context, int64, BirthData) (int64, er
 	return 1, nil
 }
 
-func (f *fakeBirthStore) DeleteUser(context.Context, int64) error { return nil }
-
 func (f *fakeBirthStore) IsBanned(context.Context, int64) (bool, error) { return f.banned, nil }
 
 func (f *fakeBirthStore) LinkReferral(_ context.Context, inviterID, inviteeID int64) error {
@@ -93,7 +75,7 @@ func testMessage(text string) *telego.Message {
 func TestBannedUserGetsOnlyTheExplanation(t *testing.T) {
 	store := &fakeBirthStore{banned: true}
 	sender := &fakeSender{}
-	h := &Handler{sender: sender, channel: "@c", store: store,
+	h := &Handler{sender: sender, store: store,
 		fsm: NewFSM(fakeGeocoder{}, stubZones{name: "Europe/Moscow"})}
 
 	h.handleMessage(context.Background(), testMessage("/order"))
@@ -130,7 +112,7 @@ func TestRefundClosesAccess(t *testing.T) {
 
 func TestReferralDeepLinkBindsTheInvitee(t *testing.T) {
 	store := &fakeBirthStore{userID: 7}
-	h := &Handler{sender: &fakeSender{}, channel: "@c", store: store}
+	h := &Handler{sender: &fakeSender{}, store: store}
 
 	h.handleMessage(context.Background(), testMessage("/start ref_3"))
 
@@ -142,11 +124,103 @@ func TestReferralDeepLinkBindsTheInvitee(t *testing.T) {
 	}
 }
 
-func TestInviteMessageCarriesTheLink(t *testing.T) {
-	h := &Handler{sender: &fakeSender{}, store: &fakeBirthStore{userID: 7}, botUser: "@astro_bot"}
+func newTestHandler(store *fakeBirthStore) (*Handler, *fakeUI) {
+	menu, ui := newTestMenu(&fakeMenuStore{userID: 7})
+	h := &Handler{
+		sender: &fakeSender{},
+		ui:     ui,
+		menu:   menu,
+		fsm:    NewFSM(fakeGeocoder{}, stubZones{name: "Europe/Moscow"}),
+		store:  store,
+	}
+	return h, ui
+}
 
-	got := h.inviteMessage(context.Background(), testMessage("/invite"))
-	if !strings.Contains(got, "https://t.me/astro_bot?start=ref_7") {
-		t.Errorf("invite message = %q, want the deep link", got)
+// /start — единственная команда, оставшаяся в меню Telegram, и она обязана
+// открывать экран с кнопками, а не стену текста.
+func TestStartOpensTheMenu(t *testing.T) {
+	h, ui := newTestHandler(&fakeBirthStore{})
+
+	h.handleMessage(context.Background(), testMessage("/start"))
+
+	if ui.sends != 1 {
+		t.Fatalf("sends = %d, want 1", ui.sends)
+	}
+	if len(ui.last(t).Rows) == 0 {
+		t.Error("the start screen must offer buttons")
+	}
+}
+
+// Команд в меню больше нет, но набранные вручную и пришедшие диплинком
+// продолжают работать: на них ссылаются уже опубликованные посты.
+func TestOldCommandsStillOpenTheirScreens(t *testing.T) {
+	ctx := context.Background()
+
+	for _, tc := range []struct{ command, want string }{
+		{"/order", "каталог"},
+		{"/start order", "каталог"},
+		{"/invite", "start=ref_7"},
+		{"/help", "Как это работает"},
+		{"/delete_me", "Удалить данные?"},
+	} {
+		h, ui := newTestHandler(&fakeBirthStore{})
+		h.handleMessage(ctx, testMessage(tc.command))
+
+		if ui.sends != 1 {
+			t.Errorf("%s: sends = %d, want 1", tc.command, ui.sends)
+			continue
+		}
+		if got := ui.last(t).Text; !strings.Contains(got, tc.want) {
+			t.Errorf("%s opened %q, want it to contain %q", tc.command, got, tc.want)
+		}
+	}
+}
+
+// Свободный текст никому не адресован: вместо молчания показываем меню.
+func TestFreeTextOpensTheMenu(t *testing.T) {
+	h, ui := newTestHandler(&fakeBirthStore{})
+
+	h.handleMessage(context.Background(), testMessage("привет, что ты умеешь"))
+
+	if ui.sends != 1 {
+		t.Fatalf("sends = %d, want 1", ui.sends)
+	}
+	if len(ui.last(t).Rows) == 0 {
+		t.Error("the fallback screen must offer buttons")
+	}
+}
+
+// Варианты ответа в диалоге о рождении — кнопки, а не просьба напечатать.
+func TestBirthDialogOffersButtons(t *testing.T) {
+	h, ui := newTestHandler(&fakeBirthStore{})
+
+	h.startBirth(context.Background(), testMenuBuyer())
+
+	var found bool
+	for _, row := range ui.last(t).Rows {
+		for _, b := range row {
+			if strings.HasPrefix(b.Data, fsmPrefix) {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Errorf("birth dialog offers no buttons:\n%#v", ui.last(t).Rows)
+	}
+}
+
+// Кнопка «Ввести данные» начинает сбор заново, а не подхватывает диалог,
+// брошенный на шаге времени рождения.
+func TestBirthButtonRestartsTheDialog(t *testing.T) {
+	h, ui := newTestHandler(&fakeBirthStore{})
+	ctx := context.Background()
+	b := testMenuBuyer()
+
+	h.startBirth(ctx, b)
+	h.runFSM(ctx, b, "15.05.1990") // дошли до вопроса о времени
+	h.startBirth(ctx, b)
+
+	if got := ui.last(t).Text; !strings.Contains(got, "дату рождения") {
+		t.Errorf("restarted dialog asks %q, want the date question", got)
 	}
 }

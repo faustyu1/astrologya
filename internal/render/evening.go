@@ -42,11 +42,9 @@ func RenderEvening(s astro.Snapshot, c EveningContent, e *EmojiRenderer, botUser
 		b.WriteString("\n\n")
 	}
 
-	if botUsername != "" {
-		fmt.Fprintf(&b, "🔮 Персональный разбор — %s", html.EscapeString(botUsername))
-	}
-
-	out := b.String()
+	// Футер уже начинается с пустой строки, поэтому хвостовые переводы
+	// строки после блоков поста снимаются — иначе выйдет дыра в три строки.
+	out := strings.TrimRight(b.String(), "\n") + ChannelFooter(e, botUsername)
 	if n := len([]rune(out)); n > TelegramMessageLimit {
 		return "", fmt.Errorf("%w: %d runes", ErrTooLong, n)
 	}

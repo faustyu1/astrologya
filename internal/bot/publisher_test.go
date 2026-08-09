@@ -16,10 +16,11 @@ import (
 )
 
 type fakeSender struct {
-	sent       []string
-	sentPhotos []string
-	fail       error
-	nextID     int
+	sent        []string
+	sentPhotos  []string
+	sentButtons [][]LinkButton
+	fail        error
+	nextID      int
 }
 
 func (f *fakeSender) SendHTML(_ context.Context, _ string, text string) (int, error) {
@@ -37,6 +38,21 @@ func (f *fakeSender) SendPhoto(_ context.Context, _, caption, photoURL string) (
 	}
 	f.sentPhotos = append(f.sentPhotos, photoURL)
 	f.sent = append(f.sent, caption)
+	f.nextID++
+	return f.nextID, nil
+}
+
+func (f *fakeSender) SendPost(_ context.Context, _, text, photoURL string,
+	buttons []LinkButton,
+) (int, error) {
+	if f.fail != nil {
+		return 0, f.fail
+	}
+	if photoURL != "" {
+		f.sentPhotos = append(f.sentPhotos, photoURL)
+	}
+	f.sent = append(f.sent, text)
+	f.sentButtons = append(f.sentButtons, buttons)
 	f.nextID++
 	return f.nextID, nil
 }
@@ -100,7 +116,7 @@ func testEphemerisOrSkip(t *testing.T) *astro.Ephemeris {
 	return e
 }
 
-func newTestPublisher(t *testing.T, c llm.Completer, s Sender, j Jobs) *Publisher {
+func newTestPublisher(t *testing.T, c llm.Completer, s PostSender, j Jobs) *Publisher {
 	t.Helper()
 	ephe := testEphemerisOrSkip(t)
 	return NewPublisher(ephe, content.NewGenerator(c), render.NewEmojiRenderer(false), s, j,

@@ -79,6 +79,15 @@ func (f *FSM) Active(chatID int64) bool {
 	return f.states[chatID] != idle
 }
 
+// Reset обрывает незавершённый диалог. Кнопка «Ввести данные» должна
+// начинать сбор заново, а не подхватывать брошенный на середине.
+func (f *FSM) Reset(chatID int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.states, chatID)
+	delete(f.drafts, chatID)
+}
+
 // Handle обрабатывает сообщение от пользователя chatID.
 func (f *FSM) Handle(ctx context.Context, chatID int64, text string) (Reply, error) {
 	f.mu.Lock()

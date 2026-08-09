@@ -28,7 +28,7 @@ var monthsGenitive = [...]string{
 
 // RenderDaily собирает HTML главного поста. Тексты от модели экранируются:
 // одна забытая угловая скобка в ответе LLM иначе роняет отправку.
-func RenderDaily(s astro.Snapshot, c DailyContent, e *EmojiRenderer) (string, error) {
+func RenderDaily(s astro.Snapshot, c DailyContent, e *EmojiRenderer, botUsername string) (string, error) {
 	local := s.Date.In(astro.Moscow.TZ)
 
 	var b strings.Builder
@@ -59,6 +59,8 @@ func RenderDaily(s astro.Snapshot, c DailyContent, e *EmojiRenderer) (string, er
 		c.NumberOfDay,
 		html.EscapeString(c.ColorOfDay),
 	)
+
+	b.WriteString(ChannelFooter(e, botUsername))
 
 	out := b.String()
 	if n := len([]rune(out)); n > TelegramMessageLimit {
