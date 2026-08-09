@@ -17,7 +17,12 @@ services:
     env_file: [.env]
     environment:
       DATABASE_URL: postgres://astro:astro@postgres:5432/astro?sslmode=disable
-    volumes: [".:/app"]
+    # Кэши модулей и сборки живут в томах: без них каждый `compose run --rm`
+    # заново качает зависимости и пересобирает cgo-часть swephgo.
+    volumes:
+      - ".:/app"
+      - "gomod:/go/pkg/mod"
+      - "gobuild:/root/.cache/go-build"
     depends_on:
       postgres: {condition: service_healthy}
     command: ["sleep", "infinity"]
@@ -33,3 +38,5 @@ services:
 
 volumes:
   pgdata:
+  gomod:
+  gobuild:
