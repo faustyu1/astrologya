@@ -204,3 +204,42 @@ func inQueue(t *testing.T, s *Store, orderID int64) bool {
 	}
 	return false
 }
+
+// Время рождения хранится в колонке TIME: проверяем, что оно и читается
+// обратно — на этом пути стоит весь расчёт домов.
+func TestLatestBirthReadsBackAKnownTime(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+
+	userID, err := s.CreateUser(ctx, time.Now().UnixNano(), "timed", "Точный")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	at := time.Date(1990, 5, 15, 14, 30, 0, 0, time.UTC)
+	if _, err := s.SaveBirth(ctx, userID, Birth{
+		UserID:      userID,
+		BirthDate:   time.Date(1990, 5, 15, 0, 0, 0, 0, time.UTC),
+		BirthTime:   &at,
+		TimeUnknown: false,
+		PlaceName:   "Москва",
+		Lat:         55.7558,
+		Lon:         37.6173,
+		TZ:          "Europe/Moscow",
+	}); err != nil {
+		t.Fatalf("SaveBirth: %v", err)
+	}
+
+	got, err := s.LatestBirth(ctx, userID)
+	if err != nil {
+		t.Fatalf("LatestBirth: %v", err)
+	}
+	if got.TimeUnknown {
+		t.Error("time_unknown = true, want false")
+	}
+	if got.BirthTime == nil {
+		t.Fatal("birth time was not read back")
+	}
+	if h, m := got.BirthTime.Hour(), got.BirthTime.Minute(); h != 14 || m != 30 {
+		t.Errorf("birth time = %02d:%02d, want 14:30", h, m)
+	}
+}
