@@ -133,12 +133,14 @@ func (s *Subscriber) sendOne(ctx context.Context, sub store.Subscription, day ti
 		analysis = content.FallbackAnalysis(req)
 	}
 
-	text, err := render.RenderAnalysis(analysis, s.emoji)
+	parts, err := render.RenderAnalysis(analysis, s.emoji)
 	if err != nil {
 		return fmt.Errorf("orders: render: %w", err)
 	}
-	if _, err := s.sender.SendHTML(ctx, fmt.Sprintf("%d", sub.TelegramID), text); err != nil {
-		return fmt.Errorf("orders: send: %w", err)
+	for _, part := range parts {
+		if _, err := s.sender.SendHTML(ctx, fmt.Sprintf("%d", sub.TelegramID), part); err != nil {
+			return fmt.Errorf("orders: send: %w", err)
+		}
 	}
 	return nil
 }

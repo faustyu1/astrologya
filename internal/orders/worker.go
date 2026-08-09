@@ -144,14 +144,16 @@ func (w *Worker) deliver(ctx context.Context, o store.Order) error {
 		analysis = content.FallbackAnalysis(req)
 	}
 
-	text, err := render.RenderAnalysis(analysis, w.emoji)
+	parts, err := render.RenderAnalysis(analysis, w.emoji)
 	if err != nil {
 		return fmt.Errorf("orders: render: %w", err)
 	}
 
 	chatID := fmt.Sprintf("%d", o.TelegramID)
-	if _, err := w.sender.SendHTML(ctx, chatID, text); err != nil {
-		return fmt.Errorf("orders: send: %w", err)
+	for _, part := range parts {
+		if _, err := w.sender.SendHTML(ctx, chatID, part); err != nil {
+			return fmt.Errorf("orders: send: %w", err)
+		}
 	}
 
 	if product.DeliversPDF {

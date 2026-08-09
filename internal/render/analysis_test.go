@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -22,10 +23,14 @@ func TestRenderAnalysisEscapesModelOutput(t *testing.T) {
 	a := sampleAnalysis()
 	a.Blocks[0].Text = "Марс <b>жёстко</b> & прямо"
 
-	out, err := RenderAnalysis(a, NewEmojiRenderer(false))
+	parts, err := RenderAnalysis(a, NewEmojiRenderer(false))
 	if err != nil {
 		t.Fatalf("RenderAnalysis: %v", err)
 	}
+	if len(parts) != 1 {
+		t.Fatalf("parts = %d, want 1 for a short analysis", len(parts))
+	}
+	out := parts[0]
 	if strings.Contains(out, "<b>жёстко</b>") {
 		t.Error("model output must be escaped")
 	}
@@ -46,29 +51,39 @@ func TestRenderAnalysisRequiresTitle(t *testing.T) {
 	}
 }
 
-// Оплаченный заказ обязан дойти: слишком длинный разбор режется по блокам,
-// а не превращается в ошибку доставки.
-func TestRenderAnalysisTruncatesInsteadOfFailing(t *testing.T) {
+// Человек заплатил за весь текст: длинный разбор уезжает несколькими
+// сообщениями, а не обрезается.
+func TestRenderAnalysisSplitsInsteadOfLosingText(t *testing.T) {
 	a := sampleAnalysis()
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 20; i++ {
 		a.Blocks = append(a.Blocks, AnalysisBlock{
-			Head: "Блок",
+			Head: fmt.Sprintf("Блок %d", i),
 			Text: strings.Repeat("длинный текст разбора ", 20),
 		})
 	}
 
-	out, err := RenderAnalysis(a, NewEmojiRenderer(false))
+	parts, err := RenderAnalysis(a, NewEmojiRenderer(false))
 	if err != nil {
 		t.Fatalf("RenderAnalysis: %v", err)
 	}
-	if n := len([]rune(out)); n > TelegramMessageLimit {
-		t.Fatalf("output = %d runes, limit %d", n, TelegramMessageLimit)
+	if len(parts) < 2 {
+		t.Fatalf("parts = %d, want the analysis split across messages", len(parts))
 	}
-	if !strings.Contains(out, "полный текст в PDF") {
-		t.Error("truncation must be visible to the reader")
+
+	joined := strings.Join(parts, "\n")
+	for _, part := range parts {
+		if n := len([]rune(part)); n > TelegramMessageLimit {
+			t.Fatalf("part is %d runes, limit %d", n, TelegramMessageLimit)
+		}
 	}
-	if !strings.Contains(out, a.Note) {
-		t.Error("note must survive truncation")
+	// Ни один блок не должен пропасть по дороге.
+	for i := 0; i < 20; i++ {
+		if !strings.Contains(joined, fmt.Sprintf("Блок %d", i)) {
+			t.Fatalf("block %d lost in splitting", i)
+		}
+	}
+	if !strings.Contains(joined, a.Note) {
+		t.Error("note must survive splitting")
 	}
 }
 

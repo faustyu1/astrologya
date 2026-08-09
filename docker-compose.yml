@@ -6,7 +6,9 @@ services:
       POSTGRES_PASSWORD: astro
       POSTGRES_DB: astro
     ports: ["5433:5432"]
-    volumes: ["pgdata:/var/lib/postgresql/data"]
+    volumes:
+      - "pgdata:/var/lib/postgresql/data"
+      - "./deploy/initdb:/docker-entrypoint-initdb.d:ro"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U astro"]
       interval: 5s
@@ -16,7 +18,9 @@ services:
     build: {context: ., target: dev}
     env_file: [.env]
     environment:
-      DATABASE_URL: postgres://astro:astro@postgres:5432/astro?sslmode=disable
+      # Тесты пишут фиктивных пользователей и заказы, поэтому у них своя
+      # база: в боевой они попадали в очередь живому воркеру.
+      DATABASE_URL: postgres://astro:astro@postgres:5432/astro_test?sslmode=disable
     # Кэши модулей и сборки живут в томах: без них каждый `compose run --rm`
     # заново качает зависимости и пересобирает cgo-часть swephgo.
     volumes:

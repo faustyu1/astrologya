@@ -23,16 +23,15 @@ type AnalysisBlock struct {
 	Text string
 }
 
-// analysisTail — сколько символов резервируется под хвост «разбор
-// сокращён», когда блоки не влезают целиком.
-const analysisTail = 120
-
-// RenderAnalysis собирает HTML разбора для личного сообщения. Разбор длиннее
-// поста, поэтому лишние блоки не роняют доставку, а отрезаются: оплаченный
-// заказ обязан дойти. Полный текст остаётся в PDF у товаров с PDF.
-func RenderAnalysis(a Analysis, e *EmojiRenderer) (string, error) {
+// RenderAnalysis собирает разбор в одно или несколько сообщений.
+//
+// Разбор длиннее поста и в 4096 символов Telegram помещается не всегда.
+// Резать его нельзя: человек заплатил за весь текст, а PDF есть не у всех
+// товаров. Поэтому блоки раскладываются по сообщениям целиком — граница
+// проходит между блоками, а не посреди предложения.
+func RenderAnalysis(a Analysis, e *EmojiRenderer) ([]string, error) {
 	if a.Title == "" {
-		return "", fmt.Errorf("render: analysis has no title")
+		return nil, fmt.Errorf("render: analysis has no title")
 	}
 
 	var head strings.Builder
@@ -42,14 +41,23 @@ func RenderAnalysis(a Analysis, e *EmojiRenderer) (string, error) {
 		head.WriteString("\n\n")
 	}
 
-	tail := ""
-	if a.Note != "" {
-		tail = "<i>" + html.EscapeString(a.Note) + "</i>"
+	parts := []string{head.String()}
+	appendChunk := func(chunk string) {
+		last := len(parts) - 1
+		if len([]rune(parts[last]))+len([]rune(chunk)) <= TelegramMessageLimit {
+			parts[last] += chunk
+			return
+		}
+		// Блок не влез в текущее сообщение — начинаем следующее. Если он
+		// не влезает и в пустое, режем по границе символов: это уже
+		// аварийный случай, но потерять текст хуже.
+		for len([]rune(chunk)) > TelegramMessageLimit {
+			r := []rune(chunk)
+			parts = append(parts, string(r[:TelegramMessageLimit]))
+			chunk = string(r[TelegramMessageLimit:])
+		}
+		parts = append(parts, chunk)
 	}
-
-	out := head.String()
-	budget := TelegramMessageLimit - len([]rune(tail)) - analysisTail
-	truncated := false
 
 	for _, block := range a.Blocks {
 		var b strings.Builder
@@ -58,22 +66,18 @@ func RenderAnalysis(a Analysis, e *EmojiRenderer) (string, error) {
 		}
 		b.WriteString(html.EscapeString(block.Text))
 		b.WriteString("\n\n")
+		appendChunk(b.String())
+	}
 
-		if len([]rune(out))+len([]rune(b.String())) > budget {
-			truncated = true
-			break
+	if a.Note != "" {
+		appendChunk("<i>" + html.EscapeString(a.Note) + "</i>")
+	}
+
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimRight(p, "\n"); p != "" {
+			out = append(out, p)
 		}
-		out += b.String()
-	}
-
-	if truncated {
-		out += "<i>Разбор длиннее лимита сообщения — полный текст в PDF.</i>\n\n"
-	}
-	out += tail
-
-	out = strings.TrimRight(out, "\n")
-	if n := len([]rune(out)); n > TelegramMessageLimit {
-		return "", fmt.Errorf("%w: %d runes", ErrTooLong, n)
 	}
 	return out, nil
 }
