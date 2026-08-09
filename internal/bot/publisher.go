@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -303,6 +304,14 @@ func (p *Publisher) sendPost(ctx context.Context, caption string, photo *render.
 	return send(caption)
 }
 
+// namedReader даёт telego имя файла для документа, собранного в памяти.
+type namedReader struct {
+	*bytes.Reader
+	name string
+}
+
+func (n namedReader) Name() string { return n.name }
+
 // TelegramSender — боевая реализация Sender поверх telego.
 type TelegramSender struct{ bot *telego.Bot }
 
@@ -331,6 +340,26 @@ func (s *TelegramSender) SendHTML(ctx context.Context, chatID, text string) (int
 		Text:               text,
 		ParseMode:          telego.ModeHTML,
 		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
+	})
+	if err != nil {
+		return 0, err
+	}
+	return msg.MessageID, nil
+}
+
+// SendDocument отправляет файл из памяти с HTML-подписью: PDF собирается
+// на лету и на диск не кладётся.
+func (s *TelegramSender) SendDocument(ctx context.Context, chatID, caption, filename string, data []byte) (int, error) {
+	target, err := ResolveChatID(chatID)
+	if err != nil {
+		return 0, err
+	}
+
+	msg, err := s.bot.SendDocument(ctx, &telego.SendDocumentParams{
+		ChatID:    target,
+		Document:  telego.InputFile{File: namedReader{Reader: bytes.NewReader(data), name: filename}},
+		Caption:   caption,
+		ParseMode: telego.ModeHTML,
 	})
 	if err != nil {
 		return 0, err

@@ -17,6 +17,7 @@ import (
 	"github.com/faustyu/astrologya/internal/content"
 	"github.com/faustyu/astrologya/internal/external"
 	"github.com/faustyu/astrologya/internal/llm"
+	"github.com/faustyu/astrologya/internal/orders"
 	"github.com/faustyu/astrologya/internal/render"
 	"github.com/faustyu/astrologya/internal/scheduler"
 	"github.com/faustyu/astrologya/internal/store"
@@ -132,13 +133,22 @@ func run() error {
 	// ежедневные посты всё равно выйдут.
 	zones := tz.New()
 	fsm := bot.NewFSM(external.NewNominatimClient(nominatimUserAgent, nil), zones)
-	handler := bot.NewHandler(tgBot, sender, cfg.TelegramChannel, fsm, &birthStoreAdapter{store: st})
+
+	storeAdapter := &storeAdapter{store: st}
+	flow := bot.NewOrderFlow(storeAdapter, bot.NewTelegoUI(tgBot), sender)
+	handler := bot.NewHandler(tgBot, sender, cfg.TelegramChannel, fsm, storeAdapter, flow)
 	go func() {
 		if err := handler.Run(ctx); err != nil {
 			slog.Error("update polling stopped", "err", err)
 			alert("Приём сообщений остановился: " + err.Error())
 		}
 	}()
+
+	// Очередь разборов: расчёт идёт минутами, поэтому она живёт отдельно от
+	// поллинга и от расписания постов.
+	worker := orders.NewWorker(ephe, content.NewGenerator(guard), st, sender,
+		render.NewEmojiRenderer(cfg.PremiumEmoji), alert)
+	go worker.Run(ctx, cfg.OrderWorkerInterval)
 
 	slog.Info("bot started", "channel", cfg.TelegramChannel,
 		"daily", cfg.PostTimeDaily, "sky", cfg.PostTimeSky, "evening", cfg.PostTimeEvening)
@@ -157,14 +167,55 @@ func run() error {
 // nominatimUserAgent — обязательный заголовок User-Agent для Nominatim.
 const nominatimUserAgent = "astrologya-bot/1.0 (https://github.com/faustyu/astrologya)"
 
-// birthStoreAdapter связывает store.Birth и bot.BirthData.
-type birthStoreAdapter struct{ store *store.Store }
+// storeAdapter переводит типы пакета bot в типы хранилища: bot намеренно
+// не знает про схему БД.
+type storeAdapter struct{ store *store.Store }
 
-func (a *birthStoreAdapter) CreateUser(ctx context.Context, tgID int64, username, firstName string) (int64, error) {
+func (a *storeAdapter) CreateUser(ctx context.Context, tgID int64, username, firstName string) (int64, error) {
 	return a.store.CreateUser(ctx, tgID, username, firstName)
 }
 
-func (a *birthStoreAdapter) SaveBirth(ctx context.Context, userID int64, data bot.BirthData) (int64, error) {
+func (a *storeAdapter) EnsureUser(ctx context.Context, tgID int64, username, firstName string) (int64, error) {
+	return a.store.CreateUser(ctx, tgID, username, firstName)
+}
+
+func (a *storeAdapter) LatestCharts(ctx context.Context, userID int64, limit int) ([]int64, error) {
+	return a.store.LatestCharts(ctx, userID, limit)
+}
+
+func (a *storeAdapter) FreeTransitUsed(ctx context.Context, userID int64) (bool, error) {
+	return a.store.FreeTransitUsed(ctx, userID)
+}
+
+func (a *storeAdapter) CreateOrder(ctx context.Context, userID int64, code, status string,
+	chartID, partnerChartID *int64, payload string,
+) (int64, error) {
+	return a.store.CreateOrder(ctx, userID, code, status, chartID, partnerChartID, payload)
+}
+
+func (a *storeAdapter) MarkOrderPaid(ctx context.Context, orderID int64) error {
+	return a.store.MarkOrderPaid(ctx, orderID)
+}
+
+func (a *storeAdapter) MarkFreeTransitUsed(ctx context.Context, userID int64) error {
+	return a.store.MarkFreeTransitUsed(ctx, userID)
+}
+
+func (a *storeAdapter) SavePayment(ctx context.Context, orderID, userID int64, chargeID string, stars int) error {
+	return a.store.SavePayment(ctx, store.Payment{
+		OrderID: orderID, UserID: userID, ChargeID: chargeID, StarAmount: stars,
+	})
+}
+
+func (a *storeAdapter) OrderUser(ctx context.Context, orderID int64) (int64, string, error) {
+	o, err := a.store.GetOrder(ctx, orderID)
+	if err != nil {
+		return 0, "", err
+	}
+	return o.UserID, o.ProductCode, nil
+}
+
+func (a *storeAdapter) SaveBirth(ctx context.Context, userID int64, data bot.BirthData) (int64, error) {
 	b := store.Birth{
 		UserID:      userID,
 		BirthDate:   data.Date,
@@ -178,7 +229,7 @@ func (a *birthStoreAdapter) SaveBirth(ctx context.Context, userID int64, data bo
 	return a.store.SaveBirth(ctx, userID, b)
 }
 
-func (a *birthStoreAdapter) DeleteUser(ctx context.Context, tgID int64) error {
+func (a *storeAdapter) DeleteUser(ctx context.Context, tgID int64) error {
 	return a.store.DeleteUser(ctx, tgID)
 }
 

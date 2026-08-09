@@ -1,0 +1,305 @@
+package bot
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/faustyu/astrologya/internal/orders"
+)
+
+// callbackPrefix помечает нажатия кнопок меню товаров.
+const callbackPrefix = "order:"
+
+// invoicePayload связывает счёт Telegram с нашим заказом.
+func invoicePayload(orderID int64) string { return fmt.Sprintf("order:%d", orderID) }
+
+func parseInvoicePayload(payload string) (int64, bool) {
+	rest, ok := strings.CutPrefix(payload, "order:")
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
+// Buyer — тот, кто нажал кнопку.
+type Buyer struct {
+	TelegramID int64
+	ChatID     int64
+	Username   string
+	FirstName  string
+}
+
+// MenuButton — кнопка меню товаров.
+type MenuButton struct {
+	Text string
+	Data string
+}
+
+// OrderUI — то, что умеет Telegram: меню, счета и ответы на запросы.
+// Вынесено интерфейсом, чтобы поток заказа тестировался без сети.
+type OrderUI interface {
+	SendMenu(ctx context.Context, chatID int64, text string, buttons []MenuButton) error
+	SendInvoice(ctx context.Context, chatID int64, title, description, payload string, stars int) error
+	AnswerPreCheckout(ctx context.Context, queryID string, ok bool, message string) error
+	AnswerCallback(ctx context.Context, queryID string) error
+}
+
+// OrderStore — та часть хранилища, которая нужна потоку заказа.
+// Типы примитивные: пакет bot не знает про схему БД.
+type OrderStore interface {
+	EnsureUser(ctx context.Context, tgID int64, username, firstName string) (int64, error)
+	// LatestCharts возвращает id карт рождения пользователя, новые первыми.
+	LatestCharts(ctx context.Context, userID int64, limit int) ([]int64, error)
+	FreeTransitUsed(ctx context.Context, userID int64) (bool, error)
+	CreateOrder(ctx context.Context, userID int64, code, status string,
+		chartID, partnerChartID *int64, payload string) (int64, error)
+	MarkOrderPaid(ctx context.Context, orderID int64) error
+	MarkFreeTransitUsed(ctx context.Context, userID int64) error
+	SavePayment(ctx context.Context, orderID, userID int64, chargeID string, stars int) error
+	OrderUser(ctx context.Context, orderID int64) (userID int64, productCode string, err error)
+}
+
+// OrderFlow ведёт человека от кнопки до оплаченного заказа.
+//
+// Незавершённый выбор держится в памяти: это персональный бот, потеря
+// состояния при рестарте безобидна, а всё оплаченное живёт в БД.
+type OrderFlow struct {
+	mu sync.Mutex
+	// awaitingQuestion — товар ждёт текст вопроса от пользователя.
+	awaitingQuestion map[int64]string
+	// pending — товар, выбранный до того, как появились данные рождения.
+	pending map[int64]string
+
+	store  OrderStore
+	ui     OrderUI
+	sender Sender
+}
+
+func NewOrderFlow(store OrderStore, ui OrderUI, sender Sender) *OrderFlow {
+	return &OrderFlow{
+		awaitingQuestion: map[int64]string{},
+		pending:          map[int64]string{},
+		store:            store, ui: ui, sender: sender,
+	}
+}
+
+// ShowMenu показывает каталог. Товары, которые очередь пока не исполняет,
+// в меню не попадают: обещать то, что не доставим, нельзя.
+func (f *OrderFlow) ShowMenu(ctx context.Context, chatID int64) error {
+	var buttons []MenuButton
+	for _, p := range orders.Catalog {
+		if !p.Deliverable() {
+			continue
+		}
+		label := p.Title
+		if p.IsFree() {
+			label += " — бесплатно"
+		} else {
+			label += fmt.Sprintf(" — %d ⭐", p.PriceStars)
+		}
+		buttons = append(buttons, MenuButton{Text: label, Data: callbackPrefix + p.Code})
+	}
+
+	return f.ui.SendMenu(ctx, chatID,
+		"🔮 <b>Персональные разборы</b>\n\n"+
+			"Всё считается по твоей карте рождения — реальные положения планет, "+
+			"а не общие слова. Выбери, что нужно.", buttons)
+}
+
+// Select обрабатывает нажатие кнопки товара.
+func (f *OrderFlow) Select(ctx context.Context, b Buyer, code string) error {
+	product, ok := orders.ByCode(code)
+	if !ok || !product.Deliverable() {
+		return f.reply(ctx, b, "Этот товар сейчас недоступен.")
+	}
+
+	userID, err := f.store.EnsureUser(ctx, b.TelegramID, b.Username, b.FirstName)
+	if err != nil {
+		return err
+	}
+
+	charts, err := f.store.LatestCharts(ctx, userID, 2)
+	if err != nil {
+		return err
+	}
+
+	if len(charts) == 0 {
+		f.remember(b.TelegramID, code)
+		return f.reply(ctx, b,
+			"Сначала нужна твоя карта рождения — это одна минута.\n"+
+				"Отправь /birthday, а потом я вернусь к «"+product.Title+"».")
+	}
+	if product.RequiresPartner && len(charts) < 2 {
+		f.remember(b.TelegramID, code)
+		return f.reply(ctx, b,
+			"Для совместимости нужны данные второго человека.\n"+
+				"Отправь /birthday ещё раз и введи его дату, время и место рождения.")
+	}
+
+	if product.NeedsQuestion {
+		f.awaitQuestion(b.TelegramID, code)
+		return f.reply(ctx, b,
+			"Напиши свой вопрос одним сообщением — и я соберу разбор именно по нему.")
+	}
+
+	return f.start(ctx, b, userID, product, charts, "")
+}
+
+// Question принимает текст вопроса, если товар его ждал.
+// Возвращает false, если пользователь ничего не заказывал.
+func (f *OrderFlow) Question(ctx context.Context, b Buyer, text string) (bool, error) {
+	f.mu.Lock()
+	code, waiting := f.awaitingQuestion[b.TelegramID]
+	if waiting {
+		delete(f.awaitingQuestion, b.TelegramID)
+	}
+	f.mu.Unlock()
+
+	if !waiting {
+		return false, nil
+	}
+
+	product, ok := orders.ByCode(code)
+	if !ok {
+		return true, f.reply(ctx, b, "Этот товар сейчас недоступен.")
+	}
+	if len([]rune(strings.TrimSpace(text))) < 5 {
+		f.awaitQuestion(b.TelegramID, code)
+		return true, f.reply(ctx, b, "Слишком коротко. Сформулируй вопрос одним предложением.")
+	}
+
+	userID, err := f.store.EnsureUser(ctx, b.TelegramID, b.Username, b.FirstName)
+	if err != nil {
+		return true, err
+	}
+	charts, err := f.store.LatestCharts(ctx, userID, 2)
+	if err != nil {
+		return true, err
+	}
+	if len(charts) == 0 {
+		f.remember(b.TelegramID, code)
+		return true, f.reply(ctx, b, "Сначала отправь /birthday — без карты рождения разбора не будет.")
+	}
+
+	return true, f.start(ctx, b, userID, product, charts, strings.TrimSpace(text))
+}
+
+// Resume возвращает человека к товару, выбранному до ввода данных рождения.
+func (f *OrderFlow) Resume(ctx context.Context, b Buyer) error {
+	f.mu.Lock()
+	code, ok := f.pending[b.TelegramID]
+	if ok {
+		delete(f.pending, b.TelegramID)
+	}
+	f.mu.Unlock()
+
+	if !ok {
+		return nil
+	}
+	return f.Select(ctx, b, code)
+}
+
+// start создаёт заказ: бесплатный сразу в очередь, платный ждёт оплаты.
+func (f *OrderFlow) start(ctx context.Context, b Buyer, userID int64,
+	p orders.Product, charts []int64, payload string,
+) error {
+	chartID := charts[0]
+	var partnerID *int64
+	if p.RequiresPartner {
+		partner := charts[1]
+		partnerID = &partner
+	}
+
+	if p.IsFree() {
+		used, err := f.store.FreeTransitUsed(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if used {
+			return f.reply(ctx, b,
+				"Бесплатный прогноз у тебя уже был. Остальные разборы — в меню /order.")
+		}
+
+		if _, err := f.store.CreateOrder(ctx, userID, p.Code, "paid",
+			&chartID, partnerID, payload); err != nil {
+			return err
+		}
+		if err := f.store.MarkFreeTransitUsed(ctx, userID); err != nil {
+			return err
+		}
+		return f.reply(ctx, b, waitingMessage(p))
+	}
+
+	orderID, err := f.store.CreateOrder(ctx, userID, p.Code, "new", &chartID, partnerID, payload)
+	if err != nil {
+		return err
+	}
+	return f.ui.SendInvoice(ctx, b.ChatID, p.Title, p.Description,
+		invoicePayload(orderID), p.PriceStars)
+}
+
+// PreCheckout подтверждает счёт: заказ должен существовать.
+func (f *OrderFlow) PreCheckout(ctx context.Context, queryID, payload string) error {
+	orderID, ok := parseInvoicePayload(payload)
+	if !ok {
+		return f.ui.AnswerPreCheckout(ctx, queryID, false, "Счёт устарел, открой меню заново.")
+	}
+	if _, _, err := f.store.OrderUser(ctx, orderID); err != nil {
+		return f.ui.AnswerPreCheckout(ctx, queryID, false, "Заказ не найден, открой меню заново.")
+	}
+	return f.ui.AnswerPreCheckout(ctx, queryID, true, "")
+}
+
+// Paid обрабатывает successful_payment: платёж записан, заказ — в очередь.
+func (f *OrderFlow) Paid(ctx context.Context, b Buyer, payload, chargeID string, stars int) error {
+	orderID, ok := parseInvoicePayload(payload)
+	if !ok {
+		return fmt.Errorf("bot: unexpected invoice payload %q", payload)
+	}
+
+	userID, code, err := f.store.OrderUser(ctx, orderID)
+	if err != nil {
+		return err
+	}
+	if err := f.store.SavePayment(ctx, orderID, userID, chargeID, stars); err != nil {
+		return err
+	}
+	if err := f.store.MarkOrderPaid(ctx, orderID); err != nil {
+		return err
+	}
+
+	product, _ := orders.ByCode(code)
+	return f.reply(ctx, b, waitingMessage(product))
+}
+
+func waitingMessage(p orders.Product) string {
+	text := "Считаю карту… Это займёт пару минут — пришлю сюда, как будет готово."
+	if p.DeliversPDF {
+		text += "\nПришлю разбор сообщением и PDF-файлом."
+	}
+	return text
+}
+
+func (f *OrderFlow) remember(tgID int64, code string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pending[tgID] = code
+}
+
+func (f *OrderFlow) awaitQuestion(tgID int64, code string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.awaitingQuestion[tgID] = code
+}
+
+func (f *OrderFlow) reply(ctx context.Context, b Buyer, text string) error {
+	_, err := f.sender.SendHTML(ctx, strconv.FormatInt(b.ChatID, 10), text)
+	return err
+}

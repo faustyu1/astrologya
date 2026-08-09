@@ -9,8 +9,7 @@ import (
 	"github.com/mymmrac/telego"
 )
 
-// StartMessage — ответ на /start. Пока это витрина канала: заказ разборов
-// появится в следующей фазе, и кнопка под сообщением вырастет отсюда.
+// StartMessage — ответ на /start: витрина канала и вход в личные разборы.
 func StartMessage(channel string) string {
 	return fmt.Sprintf(
 		"🔮 <b>Привет.</b>\n\n"+
@@ -18,9 +17,10 @@ func StartMessage(channel string) string {
 			"а собранный по реальным положениям планет: аспекты, фаза Луны, "+
 			"лунный день, восход и закат считаются на момент публикации.\n\n"+
 			"Подпишись, чтобы читать по утрам.\n\n"+
-			"Чтобы начать получать подсказки на личные разборы, добавь "+
-			"дату рождения — команда /birthday.\n\n"+
-			"Персональные разборы по дате рождения — скоро.",
+			"<b>Личные разборы</b> считаются по твоей карте рождения:\n"+
+			"/birthday — оставить дату, время и место рождения;\n"+
+			"/order — выбрать разбор, первый прогноз бесплатный;\n"+
+			"/delete_me — удалить все свои данные.",
 		channel)
 }
 
@@ -40,10 +40,11 @@ type Handler struct {
 	channel string
 	fsm     *FSM
 	store   BirthStore
+	orders  *OrderFlow
 }
 
-func NewHandler(b *telego.Bot, s Sender, channel string, fsm *FSM, stores BirthStore) *Handler {
-	return &Handler{bot: b, sender: s, channel: channel, fsm: fsm, store: stores}
+func NewHandler(b *telego.Bot, s Sender, channel string, fsm *FSM, stores BirthStore, flow *OrderFlow) *Handler {
+	return &Handler{bot: b, sender: s, channel: channel, fsm: fsm, store: stores, orders: flow}
 }
 
 // Run читает апдейты, пока не закроется контекст.
@@ -56,15 +57,71 @@ func (h *Handler) Run(ctx context.Context) error {
 	slog.Info("update polling started")
 
 	for update := range updates {
-		if update.Message == nil || update.Message.Chat.Type != telego.ChatTypePrivate {
-			continue
+		switch {
+		case update.CallbackQuery != nil:
+			h.handleCallback(ctx, update.CallbackQuery)
+		case update.PreCheckoutQuery != nil:
+			h.handlePreCheckout(ctx, update.PreCheckoutQuery)
+		case update.Message != nil && update.Message.Chat.Type == telego.ChatTypePrivate:
+			h.handleMessage(ctx, update.Message)
 		}
-		h.handleMessage(ctx, update.Message)
 	}
 	return nil
 }
 
+// buyerOf собирает данные покупателя из сообщения.
+func buyerOf(msg *telego.Message) Buyer {
+	return Buyer{
+		TelegramID: msg.From.ID,
+		ChatID:     msg.Chat.ID,
+		Username:   msg.From.Username,
+		FirstName:  msg.From.FirstName,
+	}
+}
+
+// handleCallback обрабатывает нажатия кнопок меню товаров.
+func (h *Handler) handleCallback(ctx context.Context, q *telego.CallbackQuery) {
+	if h.orders == nil || q.Message == nil {
+		return
+	}
+	// Telegram ждёт ответа на callback, иначе кнопка «крутится» у клиента.
+	if err := h.orders.ui.AnswerCallback(ctx, q.ID); err != nil {
+		slog.Error("answer callback failed", "err", err)
+	}
+
+	code, ok := strings.CutPrefix(q.Data, callbackPrefix)
+	if !ok {
+		return
+	}
+
+	buyer := Buyer{
+		TelegramID: q.From.ID,
+		ChatID:     q.Message.GetChat().ID,
+		Username:   q.From.Username,
+		FirstName:  q.From.FirstName,
+	}
+	if err := h.orders.Select(ctx, buyer, code); err != nil {
+		slog.Error("product selection failed", "code", code, "err", err)
+	}
+}
+
+// handlePreCheckout подтверждает счёт до списания звёзд.
+func (h *Handler) handlePreCheckout(ctx context.Context, q *telego.PreCheckoutQuery) {
+	if h.orders == nil {
+		return
+	}
+	if err := h.orders.PreCheckout(ctx, q.ID, q.InvoicePayload); err != nil {
+		slog.Error("pre-checkout failed", "err", err)
+	}
+}
+
 func (h *Handler) handleMessage(ctx context.Context, msg *telego.Message) {
+	// Оплата приходит обычным сообщением с полем successful_payment.
+	if msg.SuccessfulPayment != nil {
+		h.handlePayment(ctx, msg)
+		return
+	}
+
 	command := strings.Fields(msg.Text)
 	if len(command) == 0 {
 		return
@@ -76,33 +133,86 @@ func (h *Handler) handleMessage(ctx context.Context, msg *telego.Message) {
 	var reply string
 	switch name {
 	case "/start", "/help":
+		// Диплинк из поста: t.me/bot?start=order открывает каталог сразу.
+		if len(command) > 1 && command[1] == "order" && h.orders != nil {
+			if err := h.orders.ShowMenu(ctx, msg.Chat.ID); err != nil {
+				slog.Error("order menu failed", "err", err)
+			}
+			return
+		}
 		reply = StartMessage(h.channel)
 	case "/birthday":
 		// Входим в FSM сбора данных рождения.
-		if r, err := h.fsm.Handle(ctx, msg.From.ID, msg.Text); err == nil {
-			h.sendReply(ctx, msg.Chat.ID, r)
-			if r.Done {
-				h.saveBirth(ctx, msg, r.Data)
-			}
-		}
+		h.runFSM(ctx, msg)
 		return
 	case "/delete_me":
 		h.deleteMe(ctx, msg)
 		return
+	case "/order", "/buy":
+		if h.orders == nil {
+			reply = "Разборы пока недоступны."
+			break
+		}
+		if err := h.orders.ShowMenu(ctx, msg.Chat.ID); err != nil {
+			slog.Error("order menu failed", "err", err)
+		}
+		return
 	default:
-		// Если пользователь уже в диалоге — продолжаем FSM.
-		if r, err := h.fsm.Handle(ctx, msg.From.ID, msg.Text); err == nil && r.Text != "" {
-			h.sendReply(ctx, msg.Chat.ID, r)
-			if r.Done {
-				h.saveBirth(ctx, msg, r.Data)
-			}
+		// Незавершённый диалог о рождении важнее всего остального.
+		if h.fsm.Active(msg.From.ID) {
+			h.runFSM(ctx, msg)
 			return
 		}
-		reply = "Пока я умею: /start, /birthday, /delete_me. Персональные разборы — скоро."
+		// Товар мог попросить текст вопроса — тогда это он.
+		if h.orders != nil {
+			handled, err := h.orders.Question(ctx, buyerOf(msg), msg.Text)
+			if err != nil {
+				slog.Error("question handling failed", "err", err)
+			}
+			if handled {
+				return
+			}
+		}
+		h.runFSM(ctx, msg)
+		return
 	}
 
 	if _, err := h.sender.SendHTML(ctx, fmt.Sprintf("%d", msg.Chat.ID), reply); err != nil {
 		slog.Error("reply failed", "chat_id", msg.Chat.ID, "err", err)
+	}
+}
+
+// runFSM прогоняет сообщение через диалог о данных рождения и, если данные
+// собраны, возвращает человека к товару, который он выбирал до этого.
+func (h *Handler) runFSM(ctx context.Context, msg *telego.Message) {
+	r, err := h.fsm.Handle(ctx, msg.From.ID, msg.Text)
+	if err != nil {
+		slog.Error("birth dialog failed", "err", err)
+		return
+	}
+	h.sendReply(ctx, msg.Chat.ID, r)
+	if !r.Done {
+		return
+	}
+
+	h.saveBirth(ctx, msg, r.Data)
+	if h.orders != nil {
+		if err := h.orders.Resume(ctx, buyerOf(msg)); err != nil {
+			slog.Error("resuming the order failed", "err", err)
+		}
+	}
+}
+
+// handlePayment принимает successful_payment и ставит заказ в очередь.
+func (h *Handler) handlePayment(ctx context.Context, msg *telego.Message) {
+	if h.orders == nil {
+		return
+	}
+	p := msg.SuccessfulPayment
+	if err := h.orders.Paid(ctx, buyerOf(msg), p.InvoicePayload,
+		p.TelegramPaymentChargeID, p.TotalAmount); err != nil {
+		slog.Error("payment handling failed", "err", err,
+			"charge_id", p.TelegramPaymentChargeID)
 	}
 }
 
@@ -119,9 +229,9 @@ func (h *Handler) sendReply(ctx context.Context, chatID int64, r Reply) {
 			rows = append(rows, telego.KeyboardButton{Text: b})
 		}
 		params.ReplyMarkup = &telego.ReplyKeyboardMarkup{
-			Keyboard:          [][]telego.KeyboardButton{rows},
-			ResizeKeyboard:    true,
-			OneTimeKeyboard:   true,
+			Keyboard:              [][]telego.KeyboardButton{rows},
+			ResizeKeyboard:        true,
+			OneTimeKeyboard:       true,
 			InputFieldPlaceholder: "Ответ…",
 		}
 	}

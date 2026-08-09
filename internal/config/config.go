@@ -26,6 +26,7 @@ type Config struct {
 	PostTimeSky          string
 	PostTimeEvening      string
 	NASAAPIKey           string
+	OrderWorkerInterval  time.Duration
 }
 
 func Load() (Config, error) {
@@ -60,6 +61,13 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("config: LLM_TIMEOUT: %w", err)
 	}
 	c.LLMTimeout = timeout
+
+	// Очередь разборов опрашивается часто: человек уже заплатил и ждёт.
+	interval, err := time.ParseDuration(envOr("ORDER_WORKER_INTERVAL", "30s"))
+	if err != nil {
+		return Config{}, fmt.Errorf("config: ORDER_WORKER_INTERVAL: %w", err)
+	}
+	c.OrderWorkerInterval = interval
 
 	if v := os.Getenv("ADMIN_TELEGRAM_ID"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)

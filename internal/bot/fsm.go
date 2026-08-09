@@ -71,6 +71,14 @@ func NewFSM(geo Geocoder, zones tz.ZoneFinder) *FSM {
 	}
 }
 
+// Active сообщает, идёт ли сейчас диалог о данных рождения. Нужен
+// маршрутизации: незавершённый диалог важнее прочих веток обработки.
+func (f *FSM) Active(chatID int64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.states[chatID] != idle
+}
+
 // Handle обрабатывает сообщение от пользователя chatID.
 func (f *FSM) Handle(ctx context.Context, chatID int64, text string) (Reply, error) {
 	f.mu.Lock()

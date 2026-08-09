@@ -195,6 +195,42 @@ func (s *Store) GetBirth(ctx context.Context, id int64) (Birth, error) {
 	return b, nil
 }
 
+// LatestCharts возвращает id карт рождения пользователя, новые первыми.
+// Совместимость берёт две последние: свою и партнёрскую.
+func (s *Store) LatestCharts(ctx context.Context, userID int64, limit int) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id FROM birth_charts WHERE user_id = $1
+		ORDER BY created_at DESC, id DESC LIMIT $2`, userID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: latest charts: %w", err)
+	}
+	defer rows.Close()
+
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: scan chart id: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// FreeTransitUsed сообщает, потрачен ли бесплатный прогноз.
+func (s *Store) FreeTransitUsed(ctx context.Context, userID int64) (bool, error) {
+	var used bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT free_transit_used FROM users WHERE id = $1`, userID).Scan(&used)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: free transit used: %w", err)
+	}
+	return used, nil
+}
+
 // MarkFreeTransitUsed закрывает бесплатный прогноз: он даётся один раз.
 func (s *Store) MarkFreeTransitUsed(ctx context.Context, userID int64) error {
 	_, err := s.pool.Exec(ctx,
