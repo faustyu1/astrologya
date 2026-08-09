@@ -3,9 +3,10 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: astro
-      POSTGRES_PASSWORD: astro
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-astro}
       POSTGRES_DB: astro
-    ports: ["5433:5432"]
+    # Только localhost: на публичном сервере 5433 иначе смотрит в интернет.
+    ports: ["127.0.0.1:5433:5432"]
     volumes:
       - "pgdata:/var/lib/postgresql/data"
       - "./deploy/initdb:/docker-entrypoint-initdb.d:ro"
@@ -20,7 +21,7 @@ services:
     environment:
       # Тесты пишут фиктивных пользователей и заказы, поэтому у них своя
       # база: в боевой они попадали в очередь живому воркеру.
-      DATABASE_URL: postgres://astro:astro@postgres:5432/astro_test?sslmode=disable
+      DATABASE_URL: postgres://astro:${POSTGRES_PASSWORD:-astro}@postgres:5432/astro_test?sslmode=disable
     # Кэши модулей и сборки живут в томах: без них каждый `compose run --rm`
     # заново качает зависимости и пересобирает cgo-часть swephgo.
     volumes:
@@ -35,7 +36,7 @@ services:
     build: {context: ., target: runtime}
     env_file: [.env]
     environment:
-      DATABASE_URL: postgres://astro:astro@postgres:5432/astro?sslmode=disable
+      DATABASE_URL: postgres://astro:${POSTGRES_PASSWORD:-astro}@postgres:5432/astro?sslmode=disable
     depends_on:
       postgres: {condition: service_healthy}
     restart: unless-stopped
