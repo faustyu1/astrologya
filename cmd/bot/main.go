@@ -11,6 +11,7 @@ import (
 
 	"github.com/mymmrac/telego"
 
+	"github.com/faustyu/astrologya/internal/admin"
 	"github.com/faustyu/astrologya/internal/astro"
 	"github.com/faustyu/astrologya/internal/bot"
 	"github.com/faustyu/astrologya/internal/config"
@@ -83,6 +84,8 @@ func run() error {
 		st, cfg.OpenRouterDailyLimit, llm.MinInterval,
 	)
 
+	guard.SetNotify(alert)
+
 	sender := bot.NewTelegramSender(tgBot)
 
 	// Внешние источники sky-поста. Без ключа NASA картинки не будет, но пост
@@ -141,8 +144,11 @@ func run() error {
 
 	storeAdapter := &storeAdapter{store: st}
 	flow := bot.NewOrderFlow(storeAdapter, bot.NewTelegoUI(tgBot), sender)
+	owner := admin.New(cfg.AdminTelegramID, cfg.TelegramChannel, st, publisher, sender,
+		bot.NewMemberCounter(tgBot), cfg.OpenRouterDailyLimit, astro.Moscow.TZ)
+
 	handler := bot.NewHandler(tgBot, sender, cfg.TelegramChannel, cfg.TelegramBotUsername,
-		fsm, storeAdapter, flow)
+		fsm, storeAdapter, flow).WithAdmin(owner)
 	go func() {
 		if err := handler.Run(ctx); err != nil {
 			slog.Error("update polling stopped", "err", err)

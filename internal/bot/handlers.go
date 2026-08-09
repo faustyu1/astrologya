@@ -39,6 +39,12 @@ type BirthStore interface {
 	RefundPayment(ctx context.Context, chargeID string) (userID int64, err error)
 }
 
+// AdminCommands — админские команды. Реализуется пакетом admin; Handle
+// возвращает true, если сообщение было админской командой.
+type AdminCommands interface {
+	Handle(ctx context.Context, tgID, chatID int64, text string) bool
+}
+
 // referralPrefix — параметр диплинка приглашения: t.me/bot?start=ref_<id>.
 const referralPrefix = "ref_"
 
@@ -57,6 +63,14 @@ type Handler struct {
 	store   BirthStore
 	orders  *OrderFlow
 	botUser string
+	admin   AdminCommands
+}
+
+// WithAdmin подключает админские команды. Отдельным методом, чтобы владелец
+// бота собирался после публикатора, который админке и нужен.
+func (h *Handler) WithAdmin(a AdminCommands) *Handler {
+	h.admin = a
+	return h
 }
 
 func NewHandler(b *telego.Bot, s Sender, channel, botUser string,
@@ -154,6 +168,12 @@ func (h *Handler) handleMessage(ctx context.Context, msg *telego.Message) {
 
 	// Отсекаем суффикс вида /start@my_bot, который добавляют клиенты.
 	name, _, _ := strings.Cut(command[0], "@")
+
+	// Админские команды разбираются первыми: владелец не банится и в
+	// обычные ветки обработки не проваливается.
+	if h.admin != nil && h.admin.Handle(ctx, msg.From.ID, msg.Chat.ID, msg.Text) {
+		return
+	}
 
 	// После возврата платежа доступ закрыт: работает только /start, чтобы
 	// человек видел причину, а не молчание бота.

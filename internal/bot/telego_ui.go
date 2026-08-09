@@ -74,3 +74,20 @@ func cutRunes(s string, limit int) string {
 	}
 	return string(r[:limit])
 }
+
+// MemberCounter считает подписчиков канала для админской статистики.
+type MemberCounter struct{ bot *telego.Bot }
+
+func NewMemberCounter(b *telego.Bot) *MemberCounter { return &MemberCounter{bot: b} }
+
+func (m *MemberCounter) Count(ctx context.Context, channel string) (int, error) {
+	target, err := ResolveChatID(channel)
+	if err != nil {
+		return 0, err
+	}
+	count, err := m.bot.GetChatMemberCount(ctx, &telego.GetChatMemberCountParams{ChatID: target})
+	if err != nil {
+		return 0, err
+	}
+	return *count, nil
+}

@@ -35,6 +35,9 @@ type Jobs interface {
 	ClaimJob(ctx context.Context, key, kind string, runAt time.Time) (bool, error)
 	FinishJob(ctx context.Context, key string, jobErr error) error
 	SavePost(ctx context.Context, kind string, scheduledFor time.Time, messageID int, generationID int64) error
+	// ResetJob снимает отметку выполнения, чтобы пост можно было выпустить
+	// заново: ключ детерминирован и без сброса повторный выпуск молчит.
+	ResetJob(ctx context.Context, key string) error
 }
 
 // AlertFunc доставляет сообщение админу в личку.
@@ -114,11 +117,14 @@ func (p *Publisher) claim(ctx context.Context, kind string, day time.Time, run f
 	return err
 }
 
-func (p *Publisher) publishDaily(ctx context.Context, day time.Time) error {
+// buildDaily собирает текст главного поста. Один и тот же путь работает и
+// для публикации, и для превью — иначе превью показывало бы не то, что
+// выйдет в канал.
+func (p *Publisher) buildDaily(ctx context.Context, day time.Time) (astro.Snapshot, render.DailyContent, string, error) {
 	snapshot, err := p.ephe.DailySnapshot(day, astro.Moscow)
 	if err != nil {
 		p.alert(fmt.Sprintf("Расчёт эфемерид упал на %s: %v", day.Format("02.01.2006"), err))
-		return fmt.Errorf("bot: snapshot: %w", err)
+		return astro.Snapshot{}, render.DailyContent{}, "", fmt.Errorf("bot: snapshot: %w", err)
 	}
 
 	// Отказ модели не отменяет пост: астрономия посчитана локально.
@@ -143,7 +149,15 @@ func (p *Publisher) publishDaily(ctx context.Context, day time.Time) error {
 	}
 	if err != nil {
 		p.alert(fmt.Sprintf("Рендер поста упал на %s: %v", day.Format("02.01.2006"), err))
-		return fmt.Errorf("bot: render: %w", err)
+		return astro.Snapshot{}, render.DailyContent{}, "", fmt.Errorf("bot: render: %w", err)
+	}
+	return snapshot, daily, text, nil
+}
+
+func (p *Publisher) publishDaily(ctx context.Context, day time.Time) error {
+	snapshot, daily, text, err := p.buildDaily(ctx, day)
+	if err != nil {
+		return err
 	}
 
 	messageID, err := p.sender.SendHTML(ctx, p.channel, text)
@@ -174,11 +188,12 @@ func (p *Publisher) publishDaily(ctx context.Context, day time.Time) error {
 	return nil
 }
 
-func (p *Publisher) publishSky(ctx context.Context, day time.Time) error {
+// buildSky собирает пост sky тем же путём, что и публикация.
+func (p *Publisher) buildSky(ctx context.Context, day time.Time) (render.SkyContent, string, error) {
 	snapshot, err := p.ephe.DailySnapshot(day, astro.Moscow)
 	if err != nil {
 		p.alert(fmt.Sprintf("Расчёт эфемерид упал на %s: %v", day.Format("02.01.2006"), err))
-		return fmt.Errorf("bot: snapshot: %w", err)
+		return render.SkyContent{}, "", fmt.Errorf("bot: snapshot: %w", err)
 	}
 
 	// Внешние источники опциональны: их сбой не отменяет пост.
@@ -213,7 +228,15 @@ func (p *Publisher) publishSky(ctx context.Context, day time.Time) error {
 	}
 	if err != nil {
 		p.alert(fmt.Sprintf("Рендер sky упал на %s: %v", day.Format("02.01.2006"), err))
-		return fmt.Errorf("bot: render sky: %w", err)
+		return render.SkyContent{}, "", fmt.Errorf("bot: render sky: %w", err)
+	}
+	return sky, caption, nil
+}
+
+func (p *Publisher) publishSky(ctx context.Context, day time.Time) error {
+	sky, caption, err := p.buildSky(ctx, day)
+	if err != nil {
+		return err
 	}
 
 	messageID, err := p.sendPost(ctx, caption, sky.Photo)
@@ -229,11 +252,12 @@ func (p *Publisher) publishSky(ctx context.Context, day time.Time) error {
 	return nil
 }
 
-func (p *Publisher) publishEvening(ctx context.Context, day time.Time) error {
+// buildEvening собирает вечерний пост тем же путём, что и публикация.
+func (p *Publisher) buildEvening(ctx context.Context, day time.Time) (astro.Snapshot, render.EveningContent, string, error) {
 	snapshot, err := p.ephe.DailySnapshot(day, astro.Moscow)
 	if err != nil {
 		p.alert(fmt.Sprintf("Расчёт эфемерид упал на %s: %v", day.Format("02.01.2006"), err))
-		return fmt.Errorf("bot: snapshot: %w", err)
+		return astro.Snapshot{}, render.EveningContent{}, "", fmt.Errorf("bot: snapshot: %w", err)
 	}
 
 	evening, err := p.gen.Evening(ctx, snapshot)
@@ -254,7 +278,15 @@ func (p *Publisher) publishEvening(ctx context.Context, day time.Time) error {
 	}
 	if err != nil {
 		p.alert(fmt.Sprintf("Рендер evening упал на %s: %v", day.Format("02.01.2006"), err))
-		return fmt.Errorf("bot: render evening: %w", err)
+		return astro.Snapshot{}, render.EveningContent{}, "", fmt.Errorf("bot: render evening: %w", err)
+	}
+	return snapshot, evening, text, nil
+}
+
+func (p *Publisher) publishEvening(ctx context.Context, day time.Time) error {
+	snapshot, evening, text, err := p.buildEvening(ctx, day)
+	if err != nil {
+		return err
 	}
 
 	messageID, err := p.sender.SendHTML(ctx, p.channel, text)
@@ -384,4 +416,47 @@ func (s *TelegramSender) SendPhoto(ctx context.Context, chatID, caption, photoUR
 		return 0, err
 	}
 	return msg.MessageID, nil
+}
+
+// PostKinds — типы постов канала. Порядок задаёт вид в подсказках админки.
+var PostKinds = []string{"daily", "sky", "evening"}
+
+// Preview собирает пост, но никуда его не отправляет: нужен, чтобы
+// посмотреть текст до публикации.
+func (p *Publisher) Preview(ctx context.Context, kind string, date time.Time) (string, error) {
+	day := date.Truncate(24 * time.Hour)
+
+	switch kind {
+	case "daily":
+		_, _, text, err := p.buildDaily(ctx, day)
+		return text, err
+	case "sky":
+		_, caption, err := p.buildSky(ctx, day)
+		return caption, err
+	case "evening":
+		_, _, text, err := p.buildEvening(ctx, day)
+		return text, err
+	}
+	return "", fmt.Errorf("bot: unknown post kind %q", kind)
+}
+
+// Regen выпускает пост заново: сбрасывает отметку джобы и публикует.
+// Старое сообщение остаётся в канале — удалять его должен человек, чтобы
+// случайная перегенерация не стирала то, что уже прочитали.
+func (p *Publisher) Regen(ctx context.Context, kind string, date time.Time) error {
+	day := date.Truncate(24 * time.Hour)
+
+	if err := p.jobs.ResetJob(ctx, kind+":"+day.Format("2006-01-02")); err != nil {
+		return err
+	}
+
+	switch kind {
+	case "daily":
+		return p.PublishDaily(ctx, day)
+	case "sky":
+		return p.PublishSky(ctx, day)
+	case "evening":
+		return p.PublishEvening(ctx, day)
+	}
+	return fmt.Errorf("bot: unknown post kind %q", kind)
 }

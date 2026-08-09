@@ -59,7 +59,9 @@ var minorRanks = []struct {
 	{"Двойка", func(s string) string { return "баланс в делах " + s }},
 	{"Тройка", func(s string) string { return "рост и сотрудничество в " + s }},
 	{"Четвёрка", func(s string) string { return "стабильность и пауза в " + s }},
-	{"Пятёрка", func(s string) string { return "напряжение, которое стоит отпустить, в " + s }},
+	{"Пятёрка", func(s string) string {
+		return "напряжение, которое стоит отпустить, в " + s
+	}},
 	{"Шестёрка", func(s string) string { return "щедрость и поддержка в " + s }},
 	{"Семёрка", func(s string) string { return "выбор и расчёт в делах " + s }},
 	{"Восьмёрка", func(s string) string { return "движение и мастерство в " + s }},

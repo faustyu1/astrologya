@@ -59,6 +59,11 @@ func (j *fakeJobs) ClaimJob(_ context.Context, key, _ string, _ time.Time) (bool
 
 func (j *fakeJobs) FinishJob(context.Context, string, error) error { return nil }
 
+func (j *fakeJobs) ResetJob(_ context.Context, key string) error {
+	delete(j.claimed, key)
+	return nil
+}
+
 func (j *fakeJobs) SavePost(context.Context, string, time.Time, int, int64) error {
 	j.posts++
 	return nil
@@ -201,3 +206,59 @@ func TestPublishDailyFallsBackWhenTextExceedsLimit(t *testing.T) {
 		t.Error("an overlong generation must raise an admin alert")
 	}
 }
+
+func TestPreviewDoesNotPublish(t *testing.T) {
+	sender := &fakeSender{}
+	jobs := &fakeJobs{claimed: map[string]bool{}}
+	p := newTestPublisher(t, okCompleter{}, sender, jobs)
+
+	text, err := p.Preview(context.Background(), "daily", testDay)
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if text == "" {
+		t.Fatal("preview must return the post text")
+	}
+	if len(sender.sent) != 0 {
+		t.Errorf("preview sent %d messages, want none", len(sender.sent))
+	}
+	if len(jobs.claimed) != 0 {
+		t.Errorf("preview claimed jobs: %v", jobs.claimed)
+	}
+}
+
+func TestPreviewRejectsUnknownKind(t *testing.T) {
+	p := newTestPublisher(t, okCompleter{}, &fakeSender{}, &fakeJobs{claimed: map[string]bool{}})
+
+	if _, err := p.Preview(context.Background(), "нет-такого", testDay); err == nil {
+		t.Fatal("unknown kind accepted")
+	}
+}
+
+// Перевыпуск снимает отметку джобы, иначе повторная публикация молчит.
+func TestRegenPublishesAgain(t *testing.T) {
+	sender := &fakeSender{}
+	jobs := &fakeJobs{claimed: map[string]bool{}}
+	p := newTestPublisher(t, okCompleter{}, sender, jobs)
+	ctx := context.Background()
+
+	if err := p.PublishDaily(ctx, testDay); err != nil {
+		t.Fatalf("PublishDaily: %v", err)
+	}
+	if err := p.PublishDaily(ctx, testDay); err != nil {
+		t.Fatalf("second PublishDaily: %v", err)
+	}
+	if len(sender.sent) != 1 {
+		t.Fatalf("messages = %d, want 1 — the day is already published", len(sender.sent))
+	}
+
+	if err := p.Regen(ctx, "daily", testDay); err != nil {
+		t.Fatalf("Regen: %v", err)
+	}
+	if len(sender.sent) != 2 {
+		t.Fatalf("messages = %d after regen, want 2", len(sender.sent))
+	}
+}
+
+// testDay — сутки, на которые собираются посты в тестах.
+var testDay = time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC)

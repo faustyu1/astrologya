@@ -9,12 +9,12 @@ import (
 type EventKind string
 
 const (
-	EventFullMoon      EventKind = "full_moon"
-	EventNewMoon       EventKind = "new_moon"
-	EventIngress       EventKind = "ingress"
-	EventAspect        EventKind = "aspect"
-	EventVoidOfCourse  EventKind = "void_of_course"
-	EventFallback      EventKind = "fallback"
+	EventFullMoon     EventKind = "full_moon"
+	EventNewMoon      EventKind = "new_moon"
+	EventIngress      EventKind = "ingress"
+	EventAspect       EventKind = "aspect"
+	EventVoidOfCourse EventKind = "void_of_course"
+	EventFallback     EventKind = "fallback"
 )
 
 // SkyEvent — главное астрономическое событие суток. Выбирается
