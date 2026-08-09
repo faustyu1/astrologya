@@ -32,6 +32,8 @@ type Repo interface {
 	LatestBirth(ctx context.Context, userID int64) (store.Birth, error)
 	MarkOrderDelivered(ctx context.Context, id int64) error
 	MarkOrderFailed(ctx context.Context, id int64, orderErr error) error
+	// Subscribe включает подписку до указанного срока или продлевает её.
+	Subscribe(ctx context.Context, userID int64, chartID *int64, until time.Time) (int64, error)
 }
 
 // Sender доставляет разбор в личку.
@@ -54,9 +56,6 @@ const (
 	forecastMonthDays  = 30 * 24 * time.Hour
 	questionLookWindow = 30 * 24 * time.Hour
 )
-
-// ErrNotDeliverable — товар в каталоге есть, но очередь его пока не умеет.
-var ErrNotDeliverable = errors.New("orders: product is not deliverable yet")
 
 type Worker struct {
 	charts Charts
@@ -124,8 +123,11 @@ func (w *Worker) deliver(ctx context.Context, o store.Order) error {
 	if !ok {
 		return fmt.Errorf("orders: unknown product %q", o.ProductCode)
 	}
-	if !product.Deliverable() {
-		return ErrNotDeliverable
+
+	// Подписка ничего не считает прямо сейчас: она включает утреннюю
+	// рассылку, которая живёт по расписанию.
+	if product.Code == SubDaily {
+		return w.activateSubscription(ctx, o)
 	}
 
 	req, err := w.buildRequest(ctx, o, product)
@@ -165,6 +167,31 @@ func (w *Worker) deliver(ctx context.Context, o store.Order) error {
 		}
 	}
 
+	return w.repo.MarkOrderDelivered(ctx, o.ID)
+}
+
+// activateSubscription включает утреннюю рассылку на срок из каталога.
+func (w *Worker) activateSubscription(ctx context.Context, o store.Order) error {
+	chartID := o.ChartID
+	if chartID == nil {
+		birth, err := w.repo.LatestBirth(ctx, o.UserID)
+		if err != nil {
+			return err
+		}
+		chartID = &birth.ID
+	}
+
+	until := w.now().Add(SubscriptionDays * 24 * time.Hour)
+	if _, err := w.repo.Subscribe(ctx, o.UserID, chartID, until); err != nil {
+		return err
+	}
+
+	text := fmt.Sprintf(
+		"Подписка включена. Каждое утро в 09:00 буду присылать личный прогноз "+
+			"по твоей карте — до %s.", until.In(w.tz).Format("02.01.2006"))
+	if _, err := w.sender.SendHTML(ctx, fmt.Sprintf("%d", o.TelegramID), text); err != nil {
+		return fmt.Errorf("orders: send: %w", err)
+	}
 	return w.repo.MarkOrderDelivered(ctx, o.ID)
 }
 

@@ -90,14 +90,10 @@ func NewOrderFlow(store OrderStore, ui OrderUI, sender Sender) *OrderFlow {
 	}
 }
 
-// ShowMenu показывает каталог. Товары, которые очередь пока не исполняет,
-// в меню не попадают: обещать то, что не доставим, нельзя.
+// ShowMenu показывает каталог товаров.
 func (f *OrderFlow) ShowMenu(ctx context.Context, chatID int64) error {
 	var buttons []MenuButton
 	for _, p := range orders.Catalog {
-		if !p.Deliverable() {
-			continue
-		}
 		label := p.Title
 		if p.IsFree() {
 			label += " — бесплатно"
@@ -116,7 +112,7 @@ func (f *OrderFlow) ShowMenu(ctx context.Context, chatID int64) error {
 // Select обрабатывает нажатие кнопки товара.
 func (f *OrderFlow) Select(ctx context.Context, b Buyer, code string) error {
 	product, ok := orders.ByCode(code)
-	if !ok || !product.Deliverable() {
+	if !ok {
 		return f.reply(ctx, b, "Этот товар сейчас недоступен.")
 	}
 

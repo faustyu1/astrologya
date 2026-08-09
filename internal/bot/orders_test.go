@@ -130,7 +130,7 @@ func newFlow(t *testing.T, st *fakeOrderStore) (*OrderFlow, *fakeUI, *fakeSender
 	return NewOrderFlow(st, ui, sender), ui, sender
 }
 
-func TestMenuHidesProductsTheQueueCannotDeliver(t *testing.T) {
+func TestMenuOffersTheWholeCatalog(t *testing.T) {
 	flow, ui, _ := newFlow(t, &fakeOrderStore{})
 
 	if err := flow.ShowMenu(context.Background(), 555); err != nil {
@@ -139,10 +139,10 @@ func TestMenuHidesProductsTheQueueCannotDeliver(t *testing.T) {
 	if len(ui.menuButtons) != 1 {
 		t.Fatalf("menus = %d, want 1", len(ui.menuButtons))
 	}
+	if len(ui.menuButtons[0]) != len(orders.Catalog) {
+		t.Fatalf("buttons = %d, want %d", len(ui.menuButtons[0]), len(orders.Catalog))
+	}
 	for _, b := range ui.menuButtons[0] {
-		if strings.Contains(b.Data, orders.SubDaily) {
-			t.Errorf("menu offers %s, which the queue cannot deliver yet", orders.SubDaily)
-		}
 		if !strings.HasPrefix(b.Data, callbackPrefix) {
 			t.Errorf("button data = %q, want the callback prefix", b.Data)
 		}

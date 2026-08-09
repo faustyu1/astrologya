@@ -108,3 +108,23 @@ func SynastryRequest(first, second content.BirthFacts, a, b astro.NatalChart,
 		Note:  note,
 	}
 }
+
+// DailyPersonalRequest — утренний прогноз подписчика на конкретные сутки.
+func DailyPersonalRequest(b content.BirthFacts, n astro.NatalChart,
+	transits []astro.Aspect, day time.Time, tz *time.Location,
+) content.AnalysisRequest {
+	local := day.In(tz)
+	facts := content.FormatBirth(b) + content.FormatNatal(n) + content.FormatTransits(transits, tz)
+
+	return content.AnalysisRequest{
+		Kind:  SubDaily,
+		Title: "Твой день · " + local.Format("02.01.2006"),
+		Task: fmt.Sprintf(
+			"Напиши личный прогноз на %s по транзитам к натальной карте. "+
+				"3-4 блока: главное сегодня с точным временем, на что опереться, "+
+				"чего не делать. Коротко и по делу, без общих слов.",
+			local.Format("02.01.2006")),
+		Facts: facts,
+		Note:  noteFor(n),
+	}
+}

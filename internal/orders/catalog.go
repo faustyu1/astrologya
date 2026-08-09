@@ -28,10 +28,6 @@ type Product struct {
 // IsFree — бесплатный товар не требует инвойса и уходит в очередь сразу.
 func (p Product) IsFree() bool { return p.PriceStars == 0 }
 
-// Deliverable — товар, который очередь умеет исполнить прямо сейчас.
-// Подписка живёт по своим правилам и включается отдельно (фаза 5).
-func (p Product) Deliverable() bool { return p.Code != SubDaily }
-
 // Catalog — порядок важен: в таком виде товары показываются в меню.
 var Catalog = []Product{
 	{

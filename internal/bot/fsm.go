@@ -52,12 +52,12 @@ type Geocoder interface {
 // персональный бот, незавершённый диалог переживает только до рестарта,
 // сохранённые карты живут в БД.
 type FSM struct {
-	mu      sync.Mutex
-	states  map[int64]state
-	drafts  map[int64]BirthData
-	geo     Geocoder
-	zones   tz.ZoneFinder
-	now     func() time.Time
+	mu     sync.Mutex
+	states map[int64]state
+	drafts map[int64]BirthData
+	geo    Geocoder
+	zones  tz.ZoneFinder
+	now    func() time.Time
 }
 
 // NewFSM создаёт машину состояний. now подменяется в тестах.
@@ -205,7 +205,7 @@ func (f *FSM) place(ctx context.Context, chatID int64, text string) (Reply, erro
 	f.states[chatID] = waitingConfirmation
 
 	return Reply{
-		Text: "Проверь данные:\n\n" + f.summary(dr) + "\n\nВсё верно?",
+		Text:    "Проверь данные:\n\n" + f.summary(dr) + "\n\nВсё верно?",
 		Buttons: []string{"Подтвердить", "Отмена"},
 	}, nil
 }
@@ -213,7 +213,7 @@ func (f *FSM) place(ctx context.Context, chatID int64, text string) (Reply, erro
 func (f *FSM) confirm(chatID int64, text string) (Reply, error) {
 	if !strings.EqualFold(text, "Подтвердить") {
 		return Reply{
-			Text: "Нажми «Подтвердить», если всё верно, или «Отмена».",
+			Text:    "Нажми «Подтвердить», если всё верно, или «Отмена».",
 			Buttons: []string{"Подтвердить", "Отмена"},
 		}, nil
 	}

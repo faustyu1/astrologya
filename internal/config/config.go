@@ -25,6 +25,7 @@ type Config struct {
 	PostTimeDaily        string
 	PostTimeSky          string
 	PostTimeEvening      string
+	SubDailyTime         string
 	NASAAPIKey           string
 	OrderWorkerInterval  time.Duration
 }
@@ -41,6 +42,7 @@ func Load() (Config, error) {
 		PostTimeDaily:       envOr("POST_TIME_DAILY", "08:00"),
 		PostTimeSky:         envOr("POST_TIME_SKY", "14:00"),
 		PostTimeEvening:     envOr("POST_TIME_EVENING", "20:00"),
+		SubDailyTime:        envOr("SUB_DAILY_TIME", "09:00"),
 		NASAAPIKey:          os.Getenv("NASA_API_KEY"),
 	}
 

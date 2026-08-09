@@ -79,12 +79,26 @@ func (f *fakeSender) SendDocument(_ context.Context, chatID, caption, filename s
 }
 
 type fakeRepo struct {
-	pending   []store.Order
-	births    map[int64]store.Birth
-	latest    store.Birth
-	latestErr error
-	delivered []int64
-	failed    map[int64]error
+	pending    []store.Order
+	births     map[int64]store.Birth
+	latest     store.Birth
+	latestErr  error
+	delivered  []int64
+	failed     map[int64]error
+	subscribed []struct {
+		userID  int64
+		chartID *int64
+		until   time.Time
+	}
+}
+
+func (f *fakeRepo) Subscribe(_ context.Context, userID int64, chartID *int64, until time.Time) (int64, error) {
+	f.subscribed = append(f.subscribed, struct {
+		userID  int64
+		chartID *int64
+		until   time.Time
+	}{userID, chartID, until})
+	return int64(len(f.subscribed)), nil
 }
 
 func (f *fakeRepo) PendingOrders(context.Context, int) ([]store.Order, error) {
@@ -302,20 +316,39 @@ func TestWorkerDeliversSynastryWithBothCharts(t *testing.T) {
 	}
 }
 
-func TestWorkerRejectsProductsTheQueueCannotDoYet(t *testing.T) {
+// Подписка ничего не считает сразу: она включает утреннюю рассылку.
+func TestWorkerActivatesSubscription(t *testing.T) {
 	chartID := int64(7)
 	repo := &fakeRepo{
 		pending: []store.Order{{ID: 9, UserID: 1, TelegramID: 555,
 			ProductCode: SubDaily, Status: store.OrderPaid, ChartID: &chartID}},
 		births: map[int64]store.Birth{7: testBirth()},
 	}
+	sender := &fakeSender{}
 
-	w := testWorker(t, repo, &fakeTexts{}, &fakeSender{}, fakeCharts{})
+	w := testWorker(t, repo, &fakeTexts{}, sender, fakeCharts{})
 	if err := w.ProcessOnce(context.Background()); err != nil {
 		t.Fatalf("ProcessOnce: %v", err)
 	}
-	if !errors.Is(repo.failed[9], ErrNotDeliverable) {
-		t.Fatalf("err = %v, want ErrNotDeliverable", repo.failed[9])
+
+	if len(repo.subscribed) != 1 {
+		t.Fatalf("subscriptions = %d, want 1", len(repo.subscribed))
+	}
+	got := repo.subscribed[0]
+	if got.chartID == nil || *got.chartID != chartID {
+		t.Errorf("chart = %v, want %d", got.chartID, chartID)
+	}
+	if days := got.until.Sub(w.now()).Hours() / 24; days < SubscriptionDays-0.5 || days > SubscriptionDays+0.5 {
+		t.Errorf("subscription lasts %.1f days, want %d", days, SubscriptionDays)
+	}
+	if len(sender.messages) != 1 || !strings.Contains(sender.messages[0].text, "Подписка включена") {
+		t.Errorf("messages = %v, want a confirmation", sender.messages)
+	}
+	if len(repo.delivered) != 1 {
+		t.Errorf("order must be marked delivered, got %v", repo.delivered)
+	}
+	if len(repo.failed) != 0 {
+		t.Errorf("subscription must not fail: %v", repo.failed)
 	}
 }
 
@@ -344,5 +377,15 @@ func TestBirthMomentUsesTheKnownTime(t *testing.T) {
 	}
 	if got := moment.In(loc.TZ).Format("15:04"); got != "14:30" {
 		t.Errorf("local time = %s, want 14:30", got)
+	}
+}
+
+// testFacts — данные рождения в том виде, в каком они уходят в промпт.
+func testFacts() content.BirthFacts {
+	return content.BirthFacts{
+		Date:        time.Date(1990, 5, 15, 12, 0, 0, 0, time.UTC),
+		TimeUnknown: true,
+		Place:       "Москва",
+		TZ:          "Europe/Moscow",
 	}
 }

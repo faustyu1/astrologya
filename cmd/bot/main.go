@@ -127,6 +127,11 @@ func run() error {
 	if err := sch.AddDaily(ctx, "evening", cfg.PostTimeEvening, publisher.PublishEvening); err != nil {
 		return err
 	}
+	subscriber := orders.NewSubscriber(ephe, content.NewGenerator(guard), st, st, sender,
+		render.NewEmojiRenderer(cfg.PremiumEmoji), alert, astro.Moscow.TZ)
+	if err := sch.AddDaily(ctx, "sub_daily", cfg.SubDailyTime, subscriber.SendDaily); err != nil {
+		return err
+	}
 	sch.Start()
 
 	// Поллинг живёт отдельно от расписания: если приём сообщений упадёт,
