@@ -1,6 +1,6 @@
 # Фаза 3: данные рождения — FSM, геокодинг, таймзоны — план реализации
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Бот умеет собирать данные рождения пользователя: дата, время (опционально, с явным «не знаю»), место рождения (текстом с геокодингом). Данные сохраняются в БД и используются далее для транзитов, синастрии и разборов. Добавляется `/delete_me` для полного удаления (требование обработки персональных данных).
 
@@ -59,9 +59,9 @@
 - Если `timeUnknown` — дома не считаем, `Houses` пуст, Asc/MC нулевые.
 - Golden-тест: J2000.0, Москва (Lat 55.7558, Lon 37.6173, Alt 144): Асц `87.7883°`, MC `315.6134°` (эталон из спеки §2.1 и плана Фазы 1).
 
-- [ ] **Step 1: падающий golden-тест** — `TestNatalChartMoscowJ2000` (Asc 87.7883/MC 315.6134, допуск 1'), тела в натальной карте совпадают с позициями из `DailySnapshot`.
-- [ ] **Step 2: реализация `natal.go`.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающий golden-тест** — `TestNatalChartMoscowJ2000` (Asc 87.7883/MC 315.6134, допуск 1'), тела в натальной карте совпадают с позициями из `DailySnapshot`.
+- [x] **Step 2: реализация `natal.go`.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -79,9 +79,9 @@
 
 Запрос: `GET /search?q=Москва&format=json&limit=5&accept-language=ru`. Соблюдаем требования Nominatim: обязательно `User-Agent` (передаётся из конфига — `externalNomAddress`), не злоупотребляем.
 
-- [ ] **Step 1: падающий тест** — httptest отдаёт 2 места, клиент парсит; не-200 → ошибка; Result — отсортированные по важности (первый — тот, что с нужным типом).
-- [ ] **Step 2: реализация.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающий тест** — httptest отдаёт 2 места, клиент парсит; не-200 → ошибка; Result — отсортированные по важности (первый — тот, что с нужным типом).
+- [x] **Step 2: реализация.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -100,9 +100,9 @@
 
 Тест не грузит настоящие данные: `ZoneFinder` — интерфейс, а сам `Finder` не тестируется без данных (данные тяжёлые). Добавляем реализацию-заглушку для тестов.
 
-- [ ] **Step 1: тест на заглушку** — подменяемый finder возвращает «Europe/Moscow», `Load` выдаёт корректный `time.Location`.
-- [ ] **Step 2: реализация `tz.go`.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: тест на заглушку** — подменяемый finder возвращает «Europe/Moscow», `Load` выдаёт корректный `time.Location`.
+- [x] **Step 2: реализация `tz.go`.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -148,9 +148,9 @@ CREATE TABLE birth_charts (
 - `type User struct {...}`, `type Birth struct {...}`
 - `func (s *Store) DeleteUser(ctx, tgID int64) error` — ON DELETE CASCADE удалит карты.
 
-- [ ] **Step 1: падающие тесты** (store_test.go с testStore): create-get пользователя идемпотентно; сохранение карты; удаление каскадом.
-- [ ] **Step 2: миграция + репозитории.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающие тесты** (store_test.go с testStore): create-get пользователя идемпотентно; сохранение карты; удаление каскадом.
+- [x] **Step 2: миграция + репозитории.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -177,9 +177,9 @@ CREATE TABLE birth_charts (
 
 Машина в памяти: если пользователь вышел из диалога (новое сообщение не по шагам) — номер шага сохраняет; «отмена» (сообщение «Отмена» или `/cancel`) сбрасывает состояние.
 
-- [ ] **Step 1: падающие тесты FSM** — переходы состояний по сообщениям, неумирание на мусоре, «не знаю время», отмена.
-- [ ] **Step 2: реализация `fsm.go` + интеграция в handlers (`/birthday`, `/delete_me`).**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающие тесты FSM** — переходы состояний по сообщениям, неумирание на мусоре, «не знаю время», отмена.
+- [x] **Step 2: реализация `fsm.go` + интеграция в handlers (`/birthday`, `/delete_me`).**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -191,10 +191,10 @@ CREATE TABLE birth_charts (
 **Interfaces:**
 - Config: `func (c Config) Nominatim()` — User-Agent по умолчанию, домен `https://nominatim.openstreetmap.org` (из env, для тестов).
 
-- [ ] **Step 1: тест конфига** — дефолт HTTP-клиента (таймаут 10s), User-Agent упоминается в фетчере.
-- [ ] **Step 2: main** — создать `tz.New()`, `external.NewNominatimClient`, `bot.NewFSM`, передать в `bot.NewHandler`. Один экземпляр tzf на процесс.
-- [ ] **Step 3: `go vet ./...`, полный `go test ./...` PASS.**
-- [ ] **Step 4: коммит.**
+- [x] **Step 1: тест конфига** — дефолт HTTP-клиента (таймаут 10s), User-Agent упоминается в фетчере.
+- [x] **Step 2: main** — создать `tz.New()`, `external.NewNominatimClient`, `bot.NewFSM`, передать в `bot.NewHandler`. Один экземпляр tzf на процесс.
+- [x] **Step 3: `go vet ./...`, полный `go test ./...` PASS.**
+- [x] **Step 4: коммит.**
 
 ---
 

@@ -1,6 +1,6 @@
 # Фаза 2: посты sky и evening, внешние источники — план реализации
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Бот публикует три поста в день: `daily` (08:00, уже есть), `sky` (14:00 — астрономическое событие дня, картинка NASA APOD, Kp-индекс NOAA) и `evening` (20:00 — карта Таро дня, лунный день, настрой на завтра, CTA на разбор).
 
@@ -56,17 +56,17 @@
 
 API: `https://api.nasa.gov/planetary/apod?api_key=KEY&date=YYYY-MM-DD`. Ответ — JSON с `url`, `title`, `explanation`, `media_type`. `media_type` бывает `image` и `video`; постим только картинку, поэтому `Video` помечается отдельно — рендерер решает.
 
-- [ ] **Step 1: падающий тест** — `httptest.Server` отдаёт валидный JSON, клиент разбирает поля; второй кейс — не-200 и мусор в теле.
-- [ ] **Step 2: реализация** — GET с `api_key` и `date`, разбор JSON, таймаут по умолчанию 30s.
-- [ ] **Step 3: `go test ./internal/external/` PASS, коммит.**
+- [x] **Step 1: падающий тест** — `httptest.Server` отдаёт валидный JSON, клиент разбирает поля; второй кейс — не-200 и мусор в теле.
+- [x] **Step 2: реализация** — GET с `api_key` и `date`, разбор JSON, таймаут по умолчанию 30s.
+- [x] **Step 3: `go test ./internal/external/` PASS, коммит.**
 
 #### Kp
 
 API: `https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json`. Ответ — JSON-массив строк: первая строка — заголовки, последующие — `["time_tag", "estimated_kp", ...]`. Берём последнюю строку.
 
-- [ ] **Step 4: падающий тест** — заголовок + две строки данных, клиент возвращает значение последней.
-- [ ] **Step 5: реализация** — разбор массива массивов, последний элемент, `value` как `float64`.
-- [ ] **Step 6: PASS, коммит.**
+- [x] **Step 4: падающий тест** — заголовок + две строки данных, клиент возвращает значение последней.
+- [x] **Step 5: реализация** — разбор массива массивов, последний элемент, `value` как `float64`.
+- [x] **Step 6: PASS, коммит.**
 
 ---
 
@@ -89,9 +89,9 @@ API: `https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json`. От
 
 `Title` — короткий заголовок («Полнолуние», «Луна переходит в Стрельца»), `Description` — факты для промпта.
 
-- [ ] **Step 1: падающий тест** — набор снапшотов, для каждого ожидаемый тип события.
-- [ ] **Step 2: реализация.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающий тест** — набор снапшотов, для каждого ожидаемый тип события.
+- [x] **Step 2: реализация.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -110,9 +110,9 @@ API: `https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json`. От
 
 Seed: `fnv32(date.Format("2006-01-02"))` → `index % 78`.
 
-- [ ] **Step 1: падающий тест** — карта одинакова для одной даты, разная для разных, индекс в границах колоды.
-- [ ] **Step 2: реализация колоды.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающий тест** — карта одинакова для одной даты, разная для разных, индекс в границах колоды.
+- [x] **Step 2: реализация колоды.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -135,9 +135,9 @@ Seed: `fnv32(date.Format("2006-01-02"))` → `index % 78`.
 
 APOD в тексте не обязателен: картинка — это вложение, а не содержание.
 
-- [ ] **Step 1: падающий тест** — stub-клиент, payload в промпте содержит событие; пустой текст отклоняется.
-- [ ] **Step 2: реализация.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающий тест** — stub-клиент, payload в промпте содержит событие; пустой текст отклоняется.
+- [x] **Step 2: реализация.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -156,9 +156,9 @@ APOD в тексте не обязателен: картинка — это вл
 
 Фолбэк: значение карты + стандартная фраза про завтра.
 
-- [ ] **Step 1: падающий тест.**
-- [ ] **Step 2: реализация.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающий тест.**
+- [x] **Step 2: реализация.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -187,9 +187,9 @@ APOD в тексте не обязателен: картинка — это вл
 
 Всё экранируется `html.EscapeString`. Длина подписи ≤ 1024 runes, иначе `ErrTooLong`. `Caption` всегда текстовый; если `Photo != nil` — публикация идёт как фото+подпись.
 
-- [ ] **Step 1: падающий тест** — событие в заголовке, Kp и APOD присутствуют/отсутствуют по входу, лимит 1024.
-- [ ] **Step 2: реализация.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающий тест** — событие в заголовке, Kp и APOD присутствуют/отсутствуют по входу, лимит 1024.
+- [x] **Step 2: реализация.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -220,9 +220,9 @@ APOD в тексте не обязателен: картинка — это вл
 
 Длина ≤ 4096 runes.
 
-- [ ] **Step 1: падающий тест.**
-- [ ] **Step 2: реализация.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающий тест.**
+- [x] **Step 2: реализация.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -241,9 +241,9 @@ APOD в тексте не обязателен: картинка — это вл
 
 `PublishEvening`: ключ `evening:YYYY-MM-DD`. Снапшот → `Generator.Evening` → `RenderEvening` → `SendHTML`.
 
-- [ ] **Step 1: падающий тест** — фейковый sender с `SendPhoto`, фейковые APOD/Kp; идемпотентность; фолбэк при мёртвом LLM; пост без APOD идёт текстом.
-- [ ] **Step 2: реализация.**
-- [ ] **Step 3: PASS, коммит.**
+- [x] **Step 1: падающий тест** — фейковый sender с `SendPhoto`, фейковые APOD/Kp; идемпотентность; фолбэк при мёртвом LLM; пост без APOD идёт текстом.
+- [x] **Step 2: реализация.**
+- [x] **Step 3: PASS, коммит.**
 
 ---
 
@@ -258,11 +258,11 @@ APOD в тексте не обязателен: картинка — это вл
   - `PostTimeEvening string` (default `20:00`)
   - `NASAAPIKey string` (может быть пустым — тогда пост без картинки)
 
-- [ ] **Step 1: тест конфига** — дефолты и разбор.
-- [ ] **Step 2: main** — создать `external`-клиентов, прокинуть в Publisher, добавить два `sch.AddDaily`. `PUBLISH_NOW=sky|evening` вручную.
-- [ ] **Step 3: `.env.example`** — `POST_TIME_SKY`, `POST_TIME_EVENING`, `NASA_API_KEY`.
-- [ ] **Step 4: `go vet ./...`, полный `go test ./...` PASS.**
-- [ ] **Step 5: коммит.**
+- [x] **Step 1: тест конфига** — дефолты и разбор.
+- [x] **Step 2: main** — создать `external`-клиентов, прокинуть в Publisher, добавить два `sch.AddDaily`. `PUBLISH_NOW=sky|evening` вручную.
+- [x] **Step 3: `.env.example`** — `POST_TIME_SKY`, `POST_TIME_EVENING`, `NASA_API_KEY`.
+- [x] **Step 4: `go vet ./...`, полный `go test ./...` PASS.**
+- [x] **Step 5: коммит.**
 
 ---
 

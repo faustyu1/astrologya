@@ -27,7 +27,7 @@
 - `RewardReferral(ctx, inviteeUserID int64) (inviterTgID int64, granted bool, err error)` — при первом заказе; каждые три приглашённых дают кредит.
 - `UseFreeNatalCredit(ctx, userID int64) (bool, error)`.
 
-- [ ] Step 1: падающие тесты. [ ] Step 2: миграция и репозиторий. [ ] Step 3: PASS, коммит.
+- [x] Step 1: падающие тесты. [x] Step 2: миграция и репозиторий. [x] Step 3: PASS, коммит.
 
 ### Task 2: bot — бан, возврат, приглашения
 
@@ -39,10 +39,10 @@
 - Первый заказ приглашённого начисляет прогресс пригласившему, третий — бесплатную натальную карту.
 - Заказ `natal` при наличии кредита уходит в очередь без счёта.
 
-- [ ] Step 1: падающие тесты. [ ] Step 2: реализация. [ ] Step 3: PASS, коммит.
+- [x] Step 1: падающие тесты. [x] Step 2: реализация. [x] Step 3: PASS, коммит.
 
 ### Task 3: wiring
 
 **Files:** Modify `cmd/bot/main.go`
 
-- [ ] Step 1: `go vet ./...`, `go test ./...` PASS. [ ] Step 2: коммит.
+- [x] Step 1: `go vet ./...`, `go test ./...` PASS. [x] Step 2: коммит.

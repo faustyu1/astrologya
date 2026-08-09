@@ -26,7 +26,7 @@
 - `ResetJob(ctx, key string) error` — снять отметку выполнения, чтобы пост можно было выпустить заново.
 - `AllTelegramIDs(ctx) ([]int64, error)` — для рассылки, без забаненных.
 
-- [ ] Step 1: падающие тесты. [ ] Step 2: реализация. [ ] Step 3: PASS, коммит.
+- [x] Step 1: падающие тесты. [x] Step 2: реализация. [x] Step 3: PASS, коммит.
 
 ### Task 2: publisher — превью и перевыпуск
 
@@ -36,7 +36,7 @@
 - `Preview(ctx, kind string, day time.Time) (string, error)` — ничего не отправляет.
 - `Regen(ctx, kind string, day time.Time) error` — сбрасывает джобу и публикует заново.
 
-- [ ] Step 1: падающие тесты. [ ] Step 2: реализация. [ ] Step 3: PASS, коммит.
+- [x] Step 1: падающие тесты. [x] Step 2: реализация. [x] Step 3: PASS, коммит.
 
 ### Task 3: admin — команды
 
@@ -46,11 +46,11 @@
 - `/stats`, `/health`, `/regen <kind> [дата]`, `/preview <kind>`, `/ban <id>`, `/unban <id>`, `/broadcast <текст>`.
 - Рассылка идёт с паузой между сообщениями и сообщает итог: доставлено/не доставлено.
 
-- [ ] Step 1: падающие тесты. [ ] Step 2: реализация. [ ] Step 3: PASS, коммит.
+- [x] Step 1: падающие тесты. [x] Step 2: реализация. [x] Step 3: PASS, коммит.
 
 ### Task 4: алерты и wiring
 
 **Files:** Modify `internal/llm/limiter.go`, `cmd/bot/main.go`
 
 - Пересечение 80% суточной квоты — один алерт в сутки, а не на каждый вызов.
-- [ ] Step 1: `go vet ./...`, `go test ./...` PASS. [ ] Step 2: коммит.
+- [x] Step 1: `go vet ./...`, `go test ./...` PASS. [x] Step 2: коммит.

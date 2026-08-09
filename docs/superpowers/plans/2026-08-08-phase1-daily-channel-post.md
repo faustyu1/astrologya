@@ -1,6 +1,6 @@
 # Фаза 1: ежедневный пост в канал — план реализации
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Бот ежедневно в 08:00 MSK публикует в `@astrologyanescam` пост с реально вычисленным положением планет и сгенерированными LLM текстами для 12 знаков.
 
@@ -89,14 +89,14 @@ JD 2451545.0 (2000-01-01 12:00 UT):
 - Consumes: ничего
 - Produces: `config.Config` со всеми полями окружения; `config.Load() (Config, error)`
 
-- [ ] **Step 1: Создать модуль и подтянуть swephgo**
+- [x] **Step 1: Создать модуль и подтянуть swephgo**
 
 ```bash
 go mod init github.com/faustyu/astrologya
 GOFLAGS=-mod=mod go get github.com/mshafiee/swephgo@v1.1.0
 ```
 
-- [ ] **Step 2: Написать Dockerfile**
+- [x] **Step 2: Написать Dockerfile**
 
 `git clone --depth 1` тянет и каталог `ephe` целиком (~379 МБ), но слой кэшируется и пересобирается только при смене базового образа.
 
@@ -133,7 +133,7 @@ ENV SWE_EPHE_PATH=/ephe TZ=Europe/Moscow
 ENTRYPOINT ["/app/bot"]
 ```
 
-- [ ] **Step 3: Написать docker-compose.yml**
+- [x] **Step 3: Написать docker-compose.yml**
 
 ```yaml
 services:
@@ -173,7 +173,7 @@ volumes:
   pgdata:
 ```
 
-- [ ] **Step 4: Написать .env.example**
+- [x] **Step 4: Написать .env.example**
 
 ```
 TELEGRAM_BOT_TOKEN=
@@ -188,7 +188,7 @@ TZ=Europe/Moscow
 POST_TIME_DAILY=08:00
 ```
 
-- [ ] **Step 5: Написать падающий тест конфига**
+- [x] **Step 5: Написать падающий тест конфига**
 
 `internal/config/config_test.go`:
 
@@ -232,7 +232,7 @@ func TestLoadParsesModelsAndDefaults(t *testing.T) {
 }
 ```
 
-- [ ] **Step 6: Убедиться, что тест падает**
+- [x] **Step 6: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/config/ -v
@@ -240,7 +240,7 @@ docker compose run --rm dev go test ./internal/config/ -v
 
 Ожидается: FAIL, `undefined: Load`.
 
-- [ ] **Step 7: Реализовать конфиг**
+- [x] **Step 7: Реализовать конфиг**
 
 `internal/config/config.go`:
 
@@ -322,7 +322,7 @@ func envOr(name, def string) string {
 }
 ```
 
-- [ ] **Step 8: Написать заглушку main**
+- [x] **Step 8: Написать заглушку main**
 
 `cmd/bot/main.go`:
 
@@ -346,7 +346,7 @@ func main() {
 }
 ```
 
-- [ ] **Step 9: Проверить, что тесты проходят и образ собирается**
+- [x] **Step 9: Проверить, что тесты проходят и образ собирается**
 
 ```bash
 cp .env.example .env
@@ -356,7 +356,7 @@ docker compose build bot
 
 Ожидается: PASS обоих тестов, успешная сборка `runtime`-образа.
 
-- [ ] **Step 10: Коммит**
+- [x] **Step 10: Коммит**
 
 ```bash
 git add go.mod go.sum Dockerfile docker-compose.yml .env.example cmd internal
@@ -383,7 +383,7 @@ git commit -m "feat: project skeleton with Docker, libswe and config"
   - `func (*Ephemeris) Positions(t time.Time, bodies ...Body) ([]BodyPos, error)`
   - `func JulianDay(t time.Time) float64`
 
-- [ ] **Step 1: Написать падающий golden-тест**
+- [x] **Step 1: Написать падающий golden-тест**
 
 `internal/astro/ephemeris_test.go`:
 
@@ -479,7 +479,7 @@ func TestSignOfAndDegreeInSign(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Убедиться, что тест падает**
+- [x] **Step 2: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/astro/ -v
@@ -487,7 +487,7 @@ docker compose run --rm dev go test ./internal/astro/ -v
 
 Ожидается: FAIL со `undefined: NewEphemeris`.
 
-- [ ] **Step 3: Реализовать типы**
+- [x] **Step 3: Реализовать типы**
 
 `internal/astro/body.go`:
 
@@ -579,7 +579,7 @@ func DegreeInSign(lon float64) float64 {
 }
 ```
 
-- [ ] **Step 4: Реализовать обёртку эфемерид**
+- [x] **Step 4: Реализовать обёртку эфемерид**
 
 `internal/astro/ephemeris.go`:
 
@@ -693,7 +693,7 @@ func cstring(b []byte) string {
 }
 ```
 
-- [ ] **Step 5: Проверить, что тесты проходят**
+- [x] **Step 5: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/astro/ -v
@@ -701,7 +701,7 @@ docker compose run --rm dev go test ./internal/astro/ -v
 
 Ожидается: PASS всех четырёх тестов.
 
-- [ ] **Step 6: Коммит**
+- [x] **Step 6: Коммит**
 
 ```bash
 git add internal/astro
@@ -725,7 +725,7 @@ git commit -m "feat(astro): body positions via Swiss Ephemeris with golden tests
   - `func FindAspects(pos []BodyPos) []Aspect`
   - `func (*Ephemeris) ExactAspectTime(a, b Body, k AspectKind, from, to time.Time) (time.Time, bool, error)`
 
-- [ ] **Step 1: Написать падающий тест**
+- [x] **Step 1: Написать падающий тест**
 
 `internal/astro/aspect_test.go`:
 
@@ -833,7 +833,7 @@ func TestExactAspectTimeFindsNewMoon(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Убедиться, что тест падает**
+- [x] **Step 2: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/astro/ -run Aspect -v
@@ -841,7 +841,7 @@ docker compose run --rm dev go test ./internal/astro/ -run Aspect -v
 
 Ожидается: FAIL со `undefined: Separation`.
 
-- [ ] **Step 3: Реализовать аспекты**
+- [x] **Step 3: Реализовать аспекты**
 
 `internal/astro/aspect.go`:
 
@@ -1029,7 +1029,7 @@ func bisect(f func(time.Time) (float64, error), lo, hi time.Time) (time.Time, er
 }
 ```
 
-- [ ] **Step 4: Проверить, что тесты проходят**
+- [x] **Step 4: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/astro/ -v
@@ -1037,7 +1037,7 @@ docker compose run --rm dev go test ./internal/astro/ -v
 
 Ожидается: PASS, включая `TestExactAspectTimeFindsNewMoon`.
 
-- [ ] **Step 5: Коммит**
+- [x] **Step 5: Коммит**
 
 ```bash
 git add internal/astro
@@ -1059,7 +1059,7 @@ git commit -m "feat(astro): aspects with orbs, applying detection and exact timi
   - `type MoonInfo struct { Sign Sign; Degree float64; Phase Phase; Illumination float64; LunarDay int; IngressAt time.Time; NextSign Sign; VoidOfCourse *TimeRange }`
   - `func (*Ephemeris) MoonInfo(t time.Time) (MoonInfo, error)`
 
-- [ ] **Step 1: Написать падающий тест**
+- [x] **Step 1: Написать падающий тест**
 
 `internal/astro/moon_test.go`:
 
@@ -1159,7 +1159,7 @@ func TestVoidOfCourseWithinCurrentSign(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Убедиться, что тест падает**
+- [x] **Step 2: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/astro/ -run Moon -v
@@ -1167,7 +1167,7 @@ docker compose run --rm dev go test ./internal/astro/ -run Moon -v
 
 Ожидается: FAIL со `undefined: MoonInfo`.
 
-- [ ] **Step 3: Реализовать модуль Луны**
+- [x] **Step 3: Реализовать модуль Луны**
 
 `internal/astro/moon.go`:
 
@@ -1383,7 +1383,7 @@ func (e *Ephemeris) voidOfCourse(t, ingress time.Time) (*TimeRange, error) {
 }
 ```
 
-- [ ] **Step 4: Проверить, что тесты проходят**
+- [x] **Step 4: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/astro/ -v
@@ -1391,7 +1391,7 @@ docker compose run --rm dev go test ./internal/astro/ -v
 
 Ожидается: PASS всех тестов Луны.
 
-- [ ] **Step 5: Коммит**
+- [x] **Step 5: Коммит**
 
 ```bash
 git add internal/astro
@@ -1414,7 +1414,7 @@ git commit -m "feat(astro): moon phase, lunar day, ingress and void-of-course"
   - `type Snapshot struct { Date time.Time; Bodies []BodyPos; Aspects []Aspect; Moon MoonInfo; SunRise, SunSet time.Time; Retrogrades []Body }`
   - `func (*Ephemeris) DailySnapshot(date time.Time, loc Location) (Snapshot, error)`
 
-- [ ] **Step 1: Написать падающий тест**
+- [x] **Step 1: Написать падающий тест**
 
 `internal/astro/snapshot_test.go`:
 
@@ -1498,7 +1498,7 @@ func TestSnapshotAspectsCarryExactTimeWithinDay(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Убедиться, что тест падает**
+- [x] **Step 2: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/astro/ -run "RiseSet|Snapshot" -v
@@ -1506,7 +1506,7 @@ docker compose run --rm dev go test ./internal/astro/ -run "RiseSet|Snapshot" -v
 
 Ожидается: FAIL со `undefined: Moscow`.
 
-- [ ] **Step 3: Реализовать восход и закат**
+- [x] **Step 3: Реализовать восход и закат**
 
 `internal/astro/sun.go`:
 
@@ -1576,7 +1576,7 @@ func (e *Ephemeris) riseTrans(date time.Time, loc Location, event int) (time.Tim
 }
 ```
 
-- [ ] **Step 4: Реализовать сборку снапшота**
+- [x] **Step 4: Реализовать сборку снапшота**
 
 `internal/astro/snapshot.go`:
 
@@ -1639,7 +1639,7 @@ func (e *Ephemeris) DailySnapshot(date time.Time, loc Location) (Snapshot, error
 }
 ```
 
-- [ ] **Step 5: Проверить, что тесты проходят**
+- [x] **Step 5: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/astro/ -v
@@ -1647,7 +1647,7 @@ docker compose run --rm dev go test ./internal/astro/ -v
 
 Ожидается: PASS всего пакета, включая восход `04:49` и закат `20:19`.
 
-- [ ] **Step 6: Коммит**
+- [x] **Step 6: Коммит**
 
 ```bash
 git add internal/astro
@@ -1673,7 +1673,7 @@ git commit -m "feat(astro): sunrise/sunset and daily snapshot assembly"
   - `func (*Store) FinishJob(ctx context.Context, key string, jobErr error) error`
   - `func (*Store) SavePost(ctx context.Context, kind string, scheduledFor time.Time, messageID int, generationID int64) error`
 
-- [ ] **Step 1: Написать миграцию**
+- [x] **Step 1: Написать миграцию**
 
 `internal/store/migrations/0001_phase1.sql`:
 
@@ -1724,7 +1724,7 @@ CREATE TABLE llm_daily (
 DROP TABLE llm_daily, jobs, posts, generations, astro_snapshots;
 ```
 
-- [ ] **Step 2: Написать падающий тест**
+- [x] **Step 2: Написать падающий тест**
 
 `internal/store/store_test.go`:
 
@@ -1859,7 +1859,7 @@ func TestLLMDailyCounter(t *testing.T) {
 }
 ```
 
-- [ ] **Step 3: Убедиться, что тест падает**
+- [x] **Step 3: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/store/ -v
@@ -1867,13 +1867,13 @@ docker compose run --rm dev go test ./internal/store/ -v
 
 Ожидается: FAIL со `undefined: New`.
 
-- [ ] **Step 4: Подключить зависимости**
+- [x] **Step 4: Подключить зависимости**
 
 ```bash
 docker compose run --rm dev go get github.com/jackc/pgx/v5/pgxpool github.com/pressly/goose/v3
 ```
 
-- [ ] **Step 5: Реализовать Store и миграции**
+- [x] **Step 5: Реализовать Store и миграции**
 
 `internal/store/store.go`:
 
@@ -2083,7 +2083,7 @@ func (s *Store) SavePost(ctx context.Context, kind string, scheduledFor time.Tim
 }
 ```
 
-- [ ] **Step 6: Проверить, что тесты проходят**
+- [x] **Step 6: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/store/ -v
@@ -2091,7 +2091,7 @@ docker compose run --rm dev go test ./internal/store/ -v
 
 Ожидается: PASS всех четырёх тестов, в том числе идемпотентности джоб.
 
-- [ ] **Step 7: Коммит**
+- [x] **Step 7: Коммит**
 
 ```bash
 git add internal/store go.mod go.sum
@@ -2115,7 +2115,7 @@ git commit -m "feat(store): migrations, generation cache and idempotent job clai
   - `func (*Client) Complete(ctx context.Context, r Request) (Response, error)`
   - `func (c *Client) SetBaseURL(u string)` — только для тестов
 
-- [ ] **Step 1: Написать падающий тест извлечения JSON**
+- [x] **Step 1: Написать падающий тест извлечения JSON**
 
 `internal/llm/client_test.go`:
 
@@ -2214,7 +2214,7 @@ func TestCompleteFailsWhenEveryModelFails(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Убедиться, что тест падает**
+- [x] **Step 2: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/llm/ -v
@@ -2222,7 +2222,7 @@ docker compose run --rm dev go test ./internal/llm/ -v
 
 Ожидается: FAIL со `undefined: ExtractJSON`.
 
-- [ ] **Step 3: Реализовать извлечение JSON**
+- [x] **Step 3: Реализовать извлечение JSON**
 
 `internal/llm/json.go`:
 
@@ -2291,7 +2291,7 @@ func ExtractJSON(raw string) (json.RawMessage, error) {
 }
 ```
 
-- [ ] **Step 4: Реализовать клиент**
+- [x] **Step 4: Реализовать клиент**
 
 `internal/llm/client.go`:
 
@@ -2417,7 +2417,7 @@ func truncate(s string, n int) string {
 }
 ```
 
-- [ ] **Step 5: Проверить, что тесты проходят**
+- [x] **Step 5: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/llm/ -v
@@ -2425,7 +2425,7 @@ docker compose run --rm dev go test ./internal/llm/ -v
 
 Ожидается: PASS всех тестов, включая фолбэк на вторую модель.
 
-- [ ] **Step 6: Коммит**
+- [x] **Step 6: Коммит**
 
 ```bash
 git add internal/llm
@@ -2449,7 +2449,7 @@ git commit -m "feat(llm): OpenRouter client with model fallback and JSON extract
   - `func (*Guard) Complete(ctx context.Context, r Request) (Response, error)`
   - `var ErrDailyLimit = errors.New(...)`
 
-- [ ] **Step 1: Добавить интерфейс в client.go**
+- [x] **Step 1: Добавить интерфейс в client.go**
 
 Дописать в конец `internal/llm/client.go`:
 
@@ -2462,7 +2462,7 @@ type Completer interface {
 var _ Completer = (*Client)(nil)
 ```
 
-- [ ] **Step 2: Написать падающий тест**
+- [x] **Step 2: Написать падающий тест**
 
 `internal/llm/limiter_test.go`:
 
@@ -2592,7 +2592,7 @@ func TestGuardCountsFailedCalls(t *testing.T) {
 }
 ```
 
-- [ ] **Step 3: Убедиться, что тест падает**
+- [x] **Step 3: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/llm/ -run Guard -v
@@ -2600,7 +2600,7 @@ docker compose run --rm dev go test ./internal/llm/ -run Guard -v
 
 Ожидается: FAIL со `undefined: NewGuard`.
 
-- [ ] **Step 4: Реализовать Guard**
+- [x] **Step 4: Реализовать Guard**
 
 `internal/llm/limiter.go`:
 
@@ -2710,7 +2710,7 @@ func (g *Guard) wait(ctx context.Context) error {
 }
 ```
 
-- [ ] **Step 5: Проверить, что тесты проходят**
+- [x] **Step 5: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/llm/ -v
@@ -2718,7 +2718,7 @@ docker compose run --rm dev go test ./internal/llm/ -v
 
 Ожидается: PASS всех тестов пакета.
 
-- [ ] **Step 6: Коммит**
+- [x] **Step 6: Коммит**
 
 ```bash
 git add internal/llm
@@ -2742,7 +2742,7 @@ git commit -m "feat(llm): caching guard with daily quota and call spacing"
   - `func (*EmojiRenderer) Disable()`, `func (*EmojiRenderer) Enabled() bool`
   - `func SignEmoji(s astro.Sign) string`
 
-- [ ] **Step 1: Написать падающий тест**
+- [x] **Step 1: Написать падающий тест**
 
 `internal/render/emoji_test.go`:
 
@@ -2805,7 +2805,7 @@ func TestEveryZodiacSignHasEmoji(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Убедиться, что тест падает**
+- [x] **Step 2: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/render/ -v
@@ -2813,7 +2813,7 @@ docker compose run --rm dev go test ./internal/render/ -v
 
 Ожидается: FAIL со `undefined: NewEmojiRenderer`.
 
-- [ ] **Step 3: Реализовать реестр**
+- [x] **Step 3: Реализовать реестр**
 
 `internal/render/emoji.go`:
 
@@ -2905,7 +2905,7 @@ func (r *EmojiRenderer) Render(name string) string {
 }
 ```
 
-- [ ] **Step 4: Проверить, что тесты проходят**
+- [x] **Step 4: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/render/ -v
@@ -2913,7 +2913,7 @@ docker compose run --rm dev go test ./internal/render/ -v
 
 Ожидается: PASS всех пяти тестов.
 
-- [ ] **Step 5: Коммит**
+- [x] **Step 5: Коммит**
 
 ```bash
 git add internal/render
@@ -2935,7 +2935,7 @@ git commit -m "feat(render): premium emoji registry with plain-emoji fallback"
   - `func RenderDaily(s astro.Snapshot, c DailyContent, e *EmojiRenderer) (string, error)`
   - `var ErrTooLong = errors.New(...)`
 
-- [ ] **Step 1: Написать падающий тест**
+- [x] **Step 1: Написать падающий тест**
 
 `internal/render/daily_test.go`:
 
@@ -3040,7 +3040,7 @@ func TestRenderDailyRejectsOverlongText(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Убедиться, что тест падает**
+- [x] **Step 2: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/render/ -run Daily -v
@@ -3048,7 +3048,7 @@ docker compose run --rm dev go test ./internal/render/ -run Daily -v
 
 Ожидается: FAIL со `undefined: RenderDaily`.
 
-- [ ] **Step 3: Реализовать рендер**
+- [x] **Step 3: Реализовать рендер**
 
 `internal/render/daily.go`:
 
@@ -3138,7 +3138,7 @@ func moonSignPrepositional(s astro.Sign) string {
 }
 ```
 
-- [ ] **Step 4: Проверить, что тесты проходят**
+- [x] **Step 4: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/render/ -v
@@ -3148,7 +3148,7 @@ docker compose run --rm dev go test ./internal/render/ -v
 
 Примечание: `TestRenderDailyShowsFooterFacts` ожидает `04:49`, потому что тестовый снапшот задаёт восход как UTC + 1:49, что в московской зоне даёт 04:49.
 
-- [ ] **Step 5: Коммит**
+- [x] **Step 5: Коммит**
 
 ```bash
 git add internal/render
@@ -3172,7 +3172,7 @@ git commit -m "feat(render): daily post HTML with escaping and length guard"
   - `func (*Generator) Daily(ctx context.Context, s astro.Snapshot) (render.DailyContent, error)`
   - `func FallbackContent(s astro.Snapshot) render.DailyContent`
 
-- [ ] **Step 1: Написать падающий тест**
+- [x] **Step 1: Написать падающий тест**
 
 `internal/content/daily_test.go`:
 
@@ -3307,7 +3307,7 @@ func TestFallbackContentIsUsableWithoutLLM(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Убедиться, что тест падает**
+- [x] **Step 2: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/content/ -v
@@ -3315,7 +3315,7 @@ docker compose run --rm dev go test ./internal/content/ -v
 
 Ожидается: FAIL со `undefined: FormatSnapshot`.
 
-- [ ] **Step 3: Реализовать форматирование снапшота и промпт**
+- [x] **Step 3: Реализовать форматирование снапшота и промпт**
 
 `internal/content/prompt.go`:
 
@@ -3425,7 +3425,7 @@ func CacheKey(kind string, s astro.Snapshot) string {
 }
 ```
 
-- [ ] **Step 4: Реализовать генератор**
+- [x] **Step 4: Реализовать генератор**
 
 `internal/content/daily.go`:
 
@@ -3514,7 +3514,7 @@ func FallbackContent(s astro.Snapshot) render.DailyContent {
 }
 ```
 
-- [ ] **Step 5: Проверить, что тесты проходят**
+- [x] **Step 5: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/content/ -v
@@ -3522,7 +3522,7 @@ docker compose run --rm dev go test ./internal/content/ -v
 
 Ожидается: PASS всех шести тестов.
 
-- [ ] **Step 6: Коммит**
+- [x] **Step 6: Коммит**
 
 ```bash
 git add internal/content
@@ -3546,7 +3546,7 @@ git commit -m "feat(content): daily prompt, snapshot formatting and LLM-free fal
   - `func (*Publisher) PublishDaily(ctx context.Context, date time.Time) error`
   - `func (*Scheduler) Start(ctx context.Context) error`, `func (*Scheduler) Stop()`
 
-- [ ] **Step 1: Написать падающий тест публикации**
+- [x] **Step 1: Написать падающий тест публикации**
 
 `internal/bot/publisher_test.go`:
 
@@ -3707,7 +3707,7 @@ func testEphemerisOrSkip(t *testing.T) *astro.Ephemeris {
 
 Импорты файла: `context`, `encoding/json`, `errors`, `os`, `strings`, `testing`, `time`, плюс внутренние пакеты `astro`, `content`, `llm`, `render`.
 
-- [ ] **Step 2: Убедиться, что тест падает**
+- [x] **Step 2: Убедиться, что тест падает**
 
 ```bash
 docker compose run --rm dev go test ./internal/bot/ -v
@@ -3715,7 +3715,7 @@ docker compose run --rm dev go test ./internal/bot/ -v
 
 Ожидается: FAIL со `undefined: NewPublisher`.
 
-- [ ] **Step 3: Реализовать publisher**
+- [x] **Step 3: Реализовать publisher**
 
 `internal/bot/publisher.go`:
 
@@ -3863,7 +3863,7 @@ func (s *TelegramSender) SendHTML(ctx context.Context, chatID, text string) (int
 }
 ```
 
-- [ ] **Step 4: Проверить, что тесты проходят**
+- [x] **Step 4: Проверить, что тесты проходят**
 
 ```bash
 docker compose run --rm dev go test ./internal/bot/ -v
@@ -3871,7 +3871,7 @@ docker compose run --rm dev go test ./internal/bot/ -v
 
 Ожидается: PASS, включая идемпотентность и фолбэк без LLM.
 
-- [ ] **Step 5: Реализовать планировщик**
+- [x] **Step 5: Реализовать планировщик**
 
 `internal/scheduler/scheduler.go`:
 
@@ -3943,7 +3943,7 @@ func parseHHMM(v string) (int, int, error) {
 }
 ```
 
-- [ ] **Step 6: Собрать main**
+- [x] **Step 6: Собрать main**
 
 `cmd/bot/main.go`:
 
@@ -4051,7 +4051,7 @@ func run() error {
 }
 ```
 
-- [ ] **Step 7: Подключить оставшиеся зависимости и прогнать всё**
+- [x] **Step 7: Подключить оставшиеся зависимости и прогнать всё**
 
 ```bash
 docker compose run --rm dev go get github.com/mymmrac/telego github.com/robfig/cron/v3
@@ -4062,7 +4062,7 @@ docker compose run --rm dev go test ./... -v
 
 Ожидается: `go vet` без замечаний, PASS всех пакетов.
 
-- [ ] **Step 8: Коммит**
+- [x] **Step 8: Коммит**
 
 ```bash
 git add internal cmd go.mod go.sum
@@ -4078,7 +4078,7 @@ git commit -m "feat: idempotent daily channel publishing with scheduler and fall
 **Files:**
 - Modify: `cmd/bot/main.go` — добавить флаг ручного запуска
 
-- [ ] **Step 1: Добавить одноразовый запуск публикации**
+- [x] **Step 1: Добавить одноразовый запуск публикации**
 
 Вставить в `run()` сразу после создания `publisher`:
 
@@ -4089,15 +4089,15 @@ git commit -m "feat: idempotent daily channel publishing with scheduler and fall
 	}
 ```
 
-- [ ] **Step 2: Заполнить .env боевыми значениями**
+- [x] **Step 2: Заполнить .env боевыми значениями**
 
 Токен взять новый — старый отозван через `/revoke` у @BotFather. Модели вписать те, что выбраны на OpenRouter, через запятую.
 
-- [ ] **Step 3: Добавить бота в канал администратором**
+- [x] **Step 3: Добавить бота в канал администратором**
 
 В @astrologyanescam выдать боту право публиковать сообщения.
 
-- [ ] **Step 4: Прогнать публикацию вручную**
+- [x] **Step 4: Прогнать публикацию вручную**
 
 ```bash
 docker compose run --rm -e PUBLISH_NOW=1 bot
@@ -4105,11 +4105,11 @@ docker compose run --rm -e PUBLISH_NOW=1 bot
 
 Ожидается: пост появился в канале; в ЛС админа нет алертов об ошибках.
 
-- [ ] **Step 5: Проверить premium emoji**
+- [x] **Step 5: Проверить premium emoji**
 
 Если в логах есть `send failed with premium emoji; disabling them` — ограничение Fragment подтвердилось. Тогда выставить `PREMIUM_EMOJI=off` в `.env`, чтобы не тратить лишнюю попытку отправки на каждом посте.
 
-- [ ] **Step 6: Проверить идемпотентность на живой БД**
+- [x] **Step 6: Проверить идемпотентность на живой БД**
 
 ```bash
 docker compose run --rm -e PUBLISH_NOW=1 bot
@@ -4117,14 +4117,14 @@ docker compose run --rm -e PUBLISH_NOW=1 bot
 
 Ожидается: второго поста в канале нет, в логах `daily post already handled`.
 
-- [ ] **Step 7: Запустить в фоне**
+- [x] **Step 7: Запустить в фоне**
 
 ```bash
 docker compose up -d bot
 docker compose logs -f bot
 ```
 
-- [ ] **Step 8: Коммит**
+- [x] **Step 8: Коммит**
 
 ```bash
 git add cmd/bot/main.go
