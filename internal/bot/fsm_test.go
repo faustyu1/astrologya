@@ -185,3 +185,23 @@ func TestPickPlacePrefersCity(t *testing.T) {
 		t.Fatalf("pickPlace = %v, want the city", got)
 	}
 }
+
+// «01.01.0000» проходит формат ДД.ММ.ГГГГ, но карту по такой дате не
+// посчитать: эфемериды кончаются задолго до нулевого года.
+func TestFSMRejectsImpossiblyOldDate(t *testing.T) {
+	fsm := newTestFSM()
+	ctx := context.Background()
+	const chatID = 42
+
+	fsm.Handle(ctx, chatID, "/birthday")
+	r, _ := fsm.Handle(ctx, chatID, "01.01.0000")
+	if !strings.Contains(r.Text, "не раньше") {
+		t.Fatalf("year zero = %q, want a rejection", r.Text)
+	}
+
+	// Шаг не сменился: следующая дата снова разбирается как дата.
+	r, _ = fsm.Handle(ctx, chatID, "15.05.1990")
+	if !strings.Contains(r.Text, "время рождения") {
+		t.Fatalf("after a valid date = %q, want the time step", r.Text)
+	}
+}

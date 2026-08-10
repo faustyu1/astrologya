@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/faustyu/astrologya/internal/astro"
 	"github.com/faustyu/astrologya/internal/external"
 	"github.com/faustyu/astrologya/internal/tz"
 )
@@ -135,6 +136,14 @@ func (f *FSM) date(chatID int64, text string) (Reply, error) {
 	}
 	if d.After(f.now()) {
 		return Reply{Text: "Дата рождения не может быть в будущем. Попробуй ещё раз."}, nil
+	}
+	// «01.01.0000» формату ДД.ММ.ГГГГ удовлетворяет, поэтому одного разбора
+	// мало: с такой датой расчёт упирается в границы эфемерид уже после
+	// оплаты. Год отсекаем здесь, пока человек ещё в диалоге.
+	if d.Year() < astro.MinChartYear {
+		return Reply{Text: fmt.Sprintf(
+			"Год рождения должен быть не раньше %d. Проверь дату и введи ещё раз.",
+			astro.MinChartYear)}, nil
 	}
 
 	dr := f.drafts[chatID]

@@ -389,3 +389,19 @@ func testFacts() content.BirthFacts {
 		TZ:          "Europe/Moscow",
 	}
 }
+
+// Карты с негодным годом успели попасть в базу до проверки на вводе:
+// заказ по такой карте должен объясняться словами, а не диапазоном
+// юлианских дней из эфемерид.
+func TestBirthMomentRejectsYearOutOfRange(t *testing.T) {
+	_, _, err := BirthMoment(store.Birth{
+		BirthDate: time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC),
+		TZ:        "Europe/Moscow",
+	})
+	if err == nil {
+		t.Fatal("a year-zero chart must not reach the ephemeris")
+	}
+	if !strings.Contains(err.Error(), "вне поддерживаемого диапазона") {
+		t.Errorf("err = %v, want it to name the problem", err)
+	}
+}

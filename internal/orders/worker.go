@@ -290,6 +290,14 @@ func BirthMoment(b store.Birth) (time.Time, astro.Location, error) {
 	if err != nil {
 		return time.Time{}, astro.Location{}, err
 	}
+	// Карты с негодным годом попадали в базу до проверки на вводе. Такую
+	// лучше назвать своим именем здесь, чем разбирать потом сообщение
+	// эфемерид про диапазон юлианских дней.
+	if b.BirthDate.Year() < astro.MinChartYear {
+		return time.Time{}, astro.Location{}, fmt.Errorf(
+			"orders: год рождения %d вне поддерживаемого диапазона (с %d)",
+			b.BirthDate.Year(), astro.MinChartYear)
+	}
 
 	hour, minute := 12, 0
 	if !b.TimeUnknown && b.BirthTime != nil {
