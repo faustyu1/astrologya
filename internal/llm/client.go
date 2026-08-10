@@ -123,10 +123,24 @@ func (c *Client) tryModel(ctx context.Context, model string, key int,
 
 	for attempt := 1; attempt <= attemptsPerModel; attempt++ {
 		content, err := c.call(ctx, c.keys[key], model, r.System, user)
+
+		// Ответ без JSON — не отказ модели, а промах мимо формата: она
+		// рассуждает вслух или отвечает прозой. Это лечится так же, как
+		// невалидный формат, — повтором с указанием на ошибку.
+		if errors.Is(err, errNoJSON) && attempt < attemptsPerModel {
+			slog.Warn("llm output has no json",
+				"model", model, "key", key+1, "attempt", attempt)
+			*errs = append(*errs, fmt.Errorf("%s key %d attempt %d: %w",
+				model, key+1, attempt, err))
+			user = r.User + "\n\nПредыдущий ответ пришёл без JSON. " +
+				"Верни только JSON нужной формы — без markdown, пояснений и рассуждений."
+			continue
+		}
+
 		if err != nil {
-			// Отказ транспорта или мусор вместо JSON. Повторять на той же
-			// модели с тем же ключом смысла нет: 429 за миллисекунду не
-			// рассосётся, а квота тратится.
+			// Отказ транспорта или мусор вместо JSON после всех попыток.
+			// Повторять на той же модели с тем же ключом смысла нет: 429 за
+			// миллисекунду не рассосётся, а квота тратится.
 			retryKey := keyExhausted(err) && len(c.keys) > 1
 			slog.Warn("llm model failed",
 				"model", model, "key", key+1, "next_key", retryKey, "err", err)

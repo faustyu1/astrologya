@@ -361,3 +361,88 @@ func TestEveryKeySpentMovesToTheNextModel(t *testing.T) {
 		t.Errorf("calls = %#v, want both keys tried on the busy model", calls)
 	}
 }
+
+// Ответ без JSON — промах мимо формата, а не отказ модели: просим ещё раз,
+// как и при невалидном формате.
+func TestOutputWithoutJSONIsAskedAgain(t *testing.T) {
+	var prompts []string
+	attempt := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		for _, m := range body.Messages {
+			if m.Role == "user" {
+				prompts = append(prompts, m.Content)
+			}
+		}
+
+		attempt++
+		// Сначала модель рассуждает вслух, со второй попытки отвечает делом.
+		content := "Конечно! Давай подумаем, что тут важно…"
+		if attempt > 1 {
+			content = `{"general":"ок"}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": content}}},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewClient([]string{"key"}, []string{"only/model:free"}, srv.Client())
+	c.SetBaseURL(srv.URL)
+
+	resp, err := c.Complete(context.Background(), Request{System: "s", User: "исходный запрос"})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if !strings.Contains(string(resp.Content), "ок") {
+		t.Errorf("content = %s, want the corrected answer", resp.Content)
+	}
+	if attempt != 2 {
+		t.Fatalf("made %d attempts, want 2", attempt)
+	}
+	if !strings.Contains(prompts[1], "без JSON") {
+		t.Errorf("the retry prompt must say what went wrong, got:\n%s", prompts[1])
+	}
+}
+
+// Больше двух попыток бесплатная квота не выдержит: если модель и со второго
+// раза отвечает прозой, очередь уходит к следующей модели.
+func TestProseTwiceMovesToTheNextModel(t *testing.T) {
+	var tried []call
+
+	srv := recordingServer(t, &tried, func(w http.ResponseWriter, c call) {
+		if c.model == "chatty/model:free" {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]string{"content": "никакого джейсона"}},
+				},
+			})
+			return
+		}
+		okReply(w)
+	})
+	defer srv.Close()
+
+	c := NewClient([]string{"key"}, []string{"chatty/model:free", "good/model:free"}, srv.Client())
+	c.SetBaseURL(srv.URL)
+
+	resp, err := c.Complete(context.Background(), Request{System: "s", User: "u"})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if resp.Model != "good/model:free" {
+		t.Errorf("model = %s, want the next model", resp.Model)
+	}
+	if len(tried) != 3 {
+		t.Errorf("tried = %v, want two attempts on the chatty model then the good one", tried)
+	}
+}
