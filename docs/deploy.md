@@ -43,7 +43,7 @@ cd ~/astrologya && cp .env.example .env
 | `TELEGRAM_BOT_USERNAME` | юзернейм бота без `@` — из него строятся диплинки |
 | `TELEGRAM_CHANNEL` | канал для постов, `@astrologyanescam` |
 | `ADMIN_TELEGRAM_ID` | твой Telegram ID — под ним работают админ-команды |
-| `OPENROUTER_API_KEY` | ключ OpenRouter |
+| `OPENROUTER_API_KEY` | ключ OpenRouter; можно несколько через запятую — исчерпанный ключ уступает следующему |
 | `OPENROUTER_MODELS` | список моделей через запятую, в порядке фолбэка |
 | `NASA_API_KEY` | ключ APOD (можно `DEMO_KEY`, но лимиты низкие) |
 | `POSTGRES_PASSWORD` | свой пароль: `openssl rand -hex 24` |

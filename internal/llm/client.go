@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -39,17 +40,46 @@ type Response struct {
 }
 
 type Client struct {
-	apiKey  string
+	keys    []string
 	models  []string
 	http    *http.Client
 	baseURL string
+
+	mu sync.Mutex
+	// key — с какого ключа начинать перебор: последний, который сработал.
+	// Без этого каждая модель заново тратит вызов на ключ, у которого уже
+	// кончилась суточная квота.
+	key int
 }
 
-func NewClient(apiKey string, models []string, httpClient *http.Client) *Client {
+func NewClient(apiKeys []string, models []string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: DefaultTimeout}
 	}
-	return &Client{apiKey: apiKey, models: models, http: httpClient, baseURL: defaultBaseURL}
+	if len(apiKeys) == 0 {
+		apiKeys = []string{""}
+	}
+	return &Client{keys: apiKeys, models: models, http: httpClient, baseURL: defaultBaseURL}
+}
+
+// keyOrder возвращает порядок ключей, начиная с последнего сработавшего.
+func (c *Client) keyOrder() []int {
+	c.mu.Lock()
+	start := c.key
+	c.mu.Unlock()
+
+	order := make([]int, 0, len(c.keys))
+	for i := range c.keys {
+		order = append(order, (start+i)%len(c.keys))
+	}
+	return order
+}
+
+// useKey запоминает ключ, на котором получился ответ.
+func (c *Client) useKey(i int) {
+	c.mu.Lock()
+	c.key = i
+	c.mu.Unlock()
 }
 
 // SetBaseURL переопределяет адрес API. Нужен только тестам.
@@ -67,41 +97,93 @@ func (c *Client) Complete(ctx context.Context, r Request) (Response, error) {
 	var errs []error
 
 	for _, model := range c.models {
-		user := r.User
-
-		for attempt := 1; attempt <= attemptsPerModel; attempt++ {
-			content, err := c.call(ctx, model, r.System, user)
-			if err != nil {
-				// Отказ транспорта или мусор вместо JSON. Повторять на той
-				// же модели смысла нет: 429 за миллисекунду не рассосётся,
-				// а квота тратится. Сразу к следующей модели.
-				slog.Warn("llm model failed", "model", model, "err", err)
-				errs = append(errs, fmt.Errorf("%s: %w", model, err))
+		for _, k := range c.keyOrder() {
+			content, retryKey, err := c.tryModel(ctx, model, k, r, &errs)
+			if err == nil {
+				c.useKey(k)
+				return Response{Content: content, Model: model}, nil
+			}
+			// Отказ не из-за ключа — другой ключ его не вылечит.
+			if !retryKey {
 				break
 			}
-
-			if r.Validate == nil {
-				return Response{Content: content, Model: model}, nil
-			}
-			verr := r.Validate(content)
-			if verr == nil {
-				return Response{Content: content, Model: model}, nil
-			}
-
-			// Формат не сошёлся. Показываем модели, что именно не так:
-			// со второй попытки бесплатные модели обычно исправляются.
-			slog.Warn("llm output rejected",
-				"model", model, "attempt", attempt, "err", verr)
-			errs = append(errs, fmt.Errorf("%s attempt %d: invalid output: %w", model, attempt, verr))
-			user = fmt.Sprintf(
-				"%s\n\nПредыдущий ответ отклонён: %v\nИсправь и верни только JSON нужной формы.",
-				r.User, verr)
 		}
 	}
 	return Response{}, fmt.Errorf("llm: every model failed: %w", errors.Join(errs...))
 }
 
-func (c *Client) call(ctx context.Context, model, system, user string) (json.RawMessage, error) {
+// tryModel отрабатывает одну пару «модель и ключ». retryKey говорит, стоит ли
+// повторить ту же модель с другим ключом: у бесплатных моделей суточный лимит
+// считается на ключ, поэтому «модель недоступна» часто означает «этот ключ
+// своё выбрал».
+func (c *Client) tryModel(ctx context.Context, model string, key int,
+	r Request, errs *[]error,
+) (json.RawMessage, bool, error) {
+	user := r.User
+
+	for attempt := 1; attempt <= attemptsPerModel; attempt++ {
+		content, err := c.call(ctx, c.keys[key], model, r.System, user)
+		if err != nil {
+			// Отказ транспорта или мусор вместо JSON. Повторять на той же
+			// модели с тем же ключом смысла нет: 429 за миллисекунду не
+			// рассосётся, а квота тратится.
+			retryKey := keyExhausted(err) && len(c.keys) > 1
+			slog.Warn("llm model failed",
+				"model", model, "key", key+1, "next_key", retryKey, "err", err)
+			*errs = append(*errs, fmt.Errorf("%s key %d: %w", model, key+1, err))
+			return nil, retryKey, err
+		}
+
+		if r.Validate == nil {
+			return content, false, nil
+		}
+		verr := r.Validate(content)
+		if verr == nil {
+			return content, false, nil
+		}
+
+		// Формат не сошёлся. Показываем модели, что именно не так:
+		// со второй попытки бесплатные модели обычно исправляются.
+		slog.Warn("llm output rejected",
+			"model", model, "attempt", attempt, "err", verr)
+		*errs = append(*errs, fmt.Errorf("%s attempt %d: invalid output: %w", model, attempt, verr))
+		user = fmt.Sprintf(
+			"%s\n\nПредыдущий ответ отклонён: %v\nИсправь и верни только JSON нужной формы.",
+			r.User, verr)
+	}
+	// Модель отвечает, но не тем, чего мы просим. Ключ тут ни при чём.
+	return nil, false, errors.New("invalid output")
+}
+
+// apiError — ответ OpenRouter с кодом состояния: по коду видно, виноват ключ
+// или сама модель.
+type apiError struct {
+	status int
+	body   string
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("status %d: %s", e.status, e.body)
+}
+
+// keyExhausted — отказ, который лечится другим ключом: ключ не принят, на нём
+// кончились деньги или он упёрся в лимит запросов. Отсутствующая модель (404)
+// и сбой провайдера (5xx) сюда не попадают: там перебор ключей только сожжёт
+// суточную квоту остальных.
+func keyExhausted(err error) bool {
+	var e *apiError
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.status {
+	case http.StatusUnauthorized, http.StatusPaymentRequired,
+		http.StatusForbidden, http.StatusTooManyRequests:
+		return true
+	}
+	return false
+}
+
+func (c *Client) call(ctx context.Context, apiKey, model, system, user string) (json.RawMessage, error) {
 	payload, err := json.Marshal(map[string]any{
 		"model": model,
 		"messages": []map[string]string{
@@ -118,7 +200,7 @@ func (c *Client) call(ctx context.Context, model, system, user string) (json.Raw
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.http.Do(req)
@@ -132,7 +214,7 @@ func (c *Client) call(ctx context.Context, model, system, user string) (json.Raw
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("status %d: %s", resp.StatusCode, truncate(string(body), 200))
+		return nil, &apiError{status: resp.StatusCode, body: truncate(string(body), 200)}
 	}
 
 	var parsed struct {

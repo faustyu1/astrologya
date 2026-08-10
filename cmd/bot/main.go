@@ -80,7 +80,7 @@ func run() error {
 	}
 
 	guard := llm.NewGuard(
-		llm.NewClient(cfg.OpenRouterAPIKey, cfg.OpenRouterModels,
+		llm.NewClient(cfg.OpenRouterAPIKeys, cfg.OpenRouterModels,
 			&http.Client{Timeout: cfg.LLMTimeout}),
 		st, cfg.OpenRouterDailyLimit, llm.MinInterval,
 	)

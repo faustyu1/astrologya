@@ -65,7 +65,7 @@ func TestCompleteFallsBackToNextModel(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewClient("key", []string{"bad/model:free", "good/model:free"}, srv.Client())
+	c := NewClient([]string{"key"}, []string{"bad/model:free", "good/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	resp, err := c.Complete(context.Background(), Request{System: "s", User: "u"})
@@ -129,7 +129,7 @@ func TestCompleteRetriesWhenValidationFails(t *testing.T) {
 		return nil
 	}
 
-	c := NewClient("key", []string{"only/model:free"}, srv.Client())
+	c := NewClient([]string{"key"}, []string{"only/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	resp, err := c.Complete(context.Background(),
@@ -183,7 +183,7 @@ func TestCompleteMovesToNextModelWhenValidationKeepsFailing(t *testing.T) {
 		return nil
 	}
 
-	c := NewClient("key", []string{"bad/model:free", "good/model:free"}, srv.Client())
+	c := NewClient([]string{"key"}, []string{"bad/model:free", "good/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	resp, err := c.Complete(context.Background(), Request{System: "s", User: "u", Validate: mustBeOK})
@@ -205,10 +205,159 @@ func TestCompleteFailsWhenEveryModelFails(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewClient("key", []string{"a:free", "b:free"}, srv.Client())
+	c := NewClient([]string{"key"}, []string{"a:free", "b:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	if _, err := c.Complete(context.Background(), Request{System: "s", User: "u"}); err == nil {
 		t.Fatal("expected an error when all models fail")
+	}
+}
+
+// okReply — обычный успешный ответ модели.
+func okReply(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"choices": []map[string]any{
+			{"message": map[string]string{"content": `{"general":"ок"}`}},
+		},
+	})
+}
+
+// call — что именно ушло в OpenRouter: с каким ключом и за какой моделью.
+type call struct{ key, model string }
+
+// recordingServer запоминает вызовы и отвечает так, как решит handler.
+func recordingServer(t *testing.T, calls *[]call,
+	handler func(w http.ResponseWriter, c call),
+) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		c := call{
+			key:   strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
+			model: body.Model,
+		}
+		*calls = append(*calls, c)
+		handler(w, c)
+	}))
+}
+
+// Суточный лимит бесплатной модели считается на ключ: исчерпанный ключ
+// должен уступить место следующему, а не уводить нас на другую модель.
+func TestExhaustedKeyGivesWayToTheNext(t *testing.T) {
+	var calls []call
+
+	srv := recordingServer(t, &calls, func(w http.ResponseWriter, c call) {
+		if c.key == "spent" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		okReply(w)
+	})
+	defer srv.Close()
+
+	c := NewClient([]string{"spent", "fresh"}, []string{"first/model:free", "second/model:free"}, srv.Client())
+	c.SetBaseURL(srv.URL)
+
+	resp, err := c.Complete(context.Background(), Request{System: "s", User: "u"})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if resp.Model != "first/model:free" {
+		t.Errorf("model = %s, want the first model on the second key", resp.Model)
+	}
+	if len(calls) != 2 || calls[1] != (call{key: "fresh", model: "first/model:free"}) {
+		t.Fatalf("calls = %#v, want the same model retried with the next key", calls)
+	}
+}
+
+// Сработавший ключ запоминается: иначе каждая следующая генерация снова
+// начинает с исчерпанного и жжёт вызов впустую.
+func TestTheWorkingKeyIsRemembered(t *testing.T) {
+	var calls []call
+
+	srv := recordingServer(t, &calls, func(w http.ResponseWriter, c call) {
+		if c.key == "spent" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		okReply(w)
+	})
+	defer srv.Close()
+
+	c := NewClient([]string{"spent", "fresh"}, []string{"only/model:free"}, srv.Client())
+	c.SetBaseURL(srv.URL)
+
+	for i := 0; i < 2; i++ {
+		if _, err := c.Complete(context.Background(), Request{System: "s", User: "u"}); err != nil {
+			t.Fatalf("Complete %d: %v", i, err)
+		}
+	}
+	if len(calls) != 3 {
+		t.Fatalf("calls = %#v, want the spent key tried only once", calls)
+	}
+	if calls[2].key != "fresh" {
+		t.Errorf("second generation started with %q, want the key that worked", calls[2].key)
+	}
+}
+
+// Отсутствующая модель — не беда ключа: перебирать остальные ключи здесь
+// значит впустую тратить их суточную квоту.
+func TestMissingModelDoesNotBurnTheOtherKeys(t *testing.T) {
+	var calls []call
+
+	srv := recordingServer(t, &calls, func(w http.ResponseWriter, c call) {
+		if c.model == "gone/model:free" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		okReply(w)
+	})
+	defer srv.Close()
+
+	c := NewClient([]string{"one", "two", "three"},
+		[]string{"gone/model:free", "live/model:free"}, srv.Client())
+	c.SetBaseURL(srv.URL)
+
+	if _, err := c.Complete(context.Background(), Request{System: "s", User: "u"}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("calls = %#v, want the missing model tried once", calls)
+	}
+	if calls[1].model != "live/model:free" {
+		t.Errorf("second call went to %q, want the next model", calls[1].model)
+	}
+}
+
+// Когда все ключи исчерпаны, очередь всё же доходит до следующей модели.
+func TestEveryKeySpentMovesToTheNextModel(t *testing.T) {
+	var calls []call
+
+	srv := recordingServer(t, &calls, func(w http.ResponseWriter, c call) {
+		if c.model == "busy/model:free" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		okReply(w)
+	})
+	defer srv.Close()
+
+	c := NewClient([]string{"one", "two"},
+		[]string{"busy/model:free", "free/model:free"}, srv.Client())
+	c.SetBaseURL(srv.URL)
+
+	resp, err := c.Complete(context.Background(), Request{System: "s", User: "u"})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if resp.Model != "free/model:free" {
+		t.Errorf("model = %s, want the fallback model", resp.Model)
+	}
+	if len(calls) != 3 {
+		t.Errorf("calls = %#v, want both keys tried on the busy model", calls)
 	}
 }

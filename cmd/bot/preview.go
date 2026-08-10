@@ -65,7 +65,7 @@ func preview(ctx context.Context) error {
 			timeout = parsed
 		}
 		fmt.Printf("\n… спрашиваю модель (%s), таймаут %s\n", models, timeout)
-		gen = content.NewGenerator(llm.NewClient(key, splitModels(models),
+		gen = content.NewGenerator(llm.NewClient(splitList(key), splitList(models),
 			&http.Client{Timeout: timeout}))
 	} else {
 		fmt.Println("! OPENROUTER_API_KEY или OPENROUTER_MODELS не заданы — модель не вызывалась")
@@ -169,9 +169,9 @@ func section(title string) {
 	fmt.Printf("\n===== %s =====\n", title)
 }
 
-// splitModels повторяет разбор списка моделей из config, который в этом
-// режиме не загружается.
-func splitModels(v string) []string {
+// splitList повторяет разбор списков через запятую из config, который в
+// этом режиме не загружается: так задаются и модели, и ключи.
+func splitList(v string) []string {
 	var out []string
 	for _, m := range strings.Split(v, ",") {
 		if m = strings.TrimSpace(m); m != "" {
