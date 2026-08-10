@@ -19,6 +19,9 @@ type BirthStore interface {
 	CreateUser(ctx context.Context, tgID int64, username, firstName string) (int64, error)
 	SaveBirth(ctx context.Context, userID int64, b BirthData) (int64, error)
 	IsBanned(ctx context.Context, tgID int64) (bool, error)
+	// LatestCharts возвращает id карт рождения, новые первыми: по ним видно,
+	// свои данные человек вводит или партнёрские.
+	LatestCharts(ctx context.Context, userID int64, limit int) ([]int64, error)
 	// LinkReferral связывает приглашённого с пригласившим по внутренним id.
 	LinkReferral(ctx context.Context, inviterID, inviteeID int64) error
 	// RefundPayment помечает возврат, банит покупателя и гасит подписку.
@@ -211,9 +214,35 @@ func (h *Handler) navigate(ctx context.Context, b Buyer, messageID int, data str
 
 // startBirth начинает сбор данных рождения с чистого листа: кнопка должна
 // открывать диалог заново, а не подхватывать брошенный на середине.
+//
+// Вторая карта заводится только ради совместимости, поэтому вопросы о ней
+// задаются про партнёра: «в каком месте ты родился» на этом шаге — верный
+// способ получить свою же карту дважды.
 func (h *Handler) startBirth(ctx context.Context, b Buyer) {
 	h.fsm.Reset(b.TelegramID)
+	if h.hasChart(ctx, b) {
+		h.fsm.ForPartner(b.TelegramID)
+	}
 	h.runFSM(ctx, b, "")
+}
+
+// hasChart отвечает, есть ли у человека хотя бы одна карта рождения.
+// Ошибка чтения не должна ломать диалог: спрашиваем как о своих данных.
+func (h *Handler) hasChart(ctx context.Context, b Buyer) bool {
+	if h.store == nil {
+		return false
+	}
+	userID, err := h.store.CreateUser(ctx, b.TelegramID, b.Username, b.FirstName)
+	if err != nil {
+		slog.Error("create user failed", "err", err)
+		return false
+	}
+	charts, err := h.store.LatestCharts(ctx, userID, 1)
+	if err != nil {
+		slog.Error("chart lookup failed", "err", err)
+		return false
+	}
+	return len(charts) > 0
 }
 
 // handlePreCheckout подтверждает счёт до списания звёзд.

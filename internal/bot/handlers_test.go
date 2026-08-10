@@ -42,6 +42,7 @@ type fakeBirthStore struct {
 	referrals     [][2]int64
 	referalErr    error
 	// promo — код, который сработает, и товар, который он открывает.
+	charts       []int64
 	promo        string
 	promoProduct string
 	promoErr     error
@@ -60,6 +61,13 @@ func (f *fakeBirthStore) SaveBirth(context.Context, int64, BirthData) (int64, er
 }
 
 func (f *fakeBirthStore) IsBanned(context.Context, int64) (bool, error) { return f.banned, nil }
+
+func (f *fakeBirthStore) LatestCharts(_ context.Context, _ int64, limit int) ([]int64, error) {
+	if len(f.charts) > limit {
+		return f.charts[:limit], nil
+	}
+	return f.charts, nil
+}
 
 func (f *fakeBirthStore) LinkReferral(_ context.Context, inviterID, inviteeID int64) error {
 	f.referrals = append(f.referrals, [2]int64{inviterID, inviteeID})
@@ -312,4 +320,22 @@ func buttonsOf(s Screen) []MenuButton {
 		out = append(out, row...)
 	}
 	return out
+}
+
+// Вторая карта заводится ради совместимости, поэтому диалог о ней ведётся
+// про партнёра. Первая — про самого человека.
+func TestSecondChartIsAskedAboutThePartner(t *testing.T) {
+	ctx := context.Background()
+
+	first, ui := newTestHandler(&fakeBirthStore{userID: 7})
+	first.startBirth(ctx, testBuyer())
+	if got := ui.last(t).Text; strings.Contains(got, "партнёра") {
+		t.Errorf("first chart asked %q, want it to be about the user", got)
+	}
+
+	second, ui := newTestHandler(&fakeBirthStore{userID: 7, charts: []int64{1}})
+	second.startBirth(ctx, testBuyer())
+	if got := ui.last(t).Text; !strings.Contains(got, "партнёра") {
+		t.Errorf("second chart asked %q, want it to be about the partner", got)
+	}
 }

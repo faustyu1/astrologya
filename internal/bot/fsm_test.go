@@ -205,3 +205,93 @@ func TestFSMRejectsImpossiblyOldDate(t *testing.T) {
 		t.Fatalf("after a valid date = %q, want the time step", r.Text)
 	}
 }
+
+// Отказ на шаге времени обязан нести те же кнопки, что и вопрос: иначе
+// «Не знаю время» остаётся в предыдущем сообщении, и до него надо
+// доскроллить, чтобы продолжить.
+func TestFSMTimeErrorKeepsItsButtons(t *testing.T) {
+	fsm := newTestFSM()
+	ctx := context.Background()
+	const chatID = 51
+
+	fsm.Handle(ctx, chatID, "/birthday")
+	fsm.Handle(ctx, chatID, "15.05.1990")
+
+	r, _ := fsm.Handle(ctx, chatID, "утром где-то")
+	if strings.Contains(r.Text, "не разбито") {
+		t.Errorf("reply = %q, want plain Russian", r.Text)
+	}
+	if !strings.Contains(r.Text, "ЧЧ:ММ") {
+		t.Errorf("reply = %q, want the format spelled out", r.Text)
+	}
+	var found bool
+	for _, b := range r.Buttons {
+		if b == "Не знаю время" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("buttons = %v, want «Не знаю время» repeated with the error", r.Buttons)
+	}
+
+	// Кнопка работает и после отказа: диалог идёт дальше, к месту рождения.
+	r, _ = fsm.Handle(ctx, chatID, "Не знаю время")
+	if !strings.Contains(r.Text, "родил") {
+		t.Errorf("after the button = %q, want the place step", r.Text)
+	}
+}
+
+// Из любого отказа должен быть выход кнопкой: тупик заставляет искать команду.
+func TestFSMEveryRefusalOffersAWayOut(t *testing.T) {
+	fsm := newTestFSM()
+	ctx := context.Background()
+	const chatID = 52
+
+	fsm.Handle(ctx, chatID, "/birthday")
+	for _, bad := range []string{"вчера", "01.01.0000", "31.12.2099"} {
+		r, _ := fsm.Handle(ctx, chatID, bad)
+		if len(r.Buttons) == 0 {
+			t.Errorf("%q left the user without buttons: %q", bad, r.Text)
+		}
+	}
+}
+
+// Данные партнёра спрашиваются про партнёра, а не про самого человека.
+func TestFSMAsksAboutThePartner(t *testing.T) {
+	fsm := newTestFSM()
+	ctx := context.Background()
+	const chatID = 53
+
+	fsm.ForPartner(chatID)
+	r, _ := fsm.Handle(ctx, chatID, "/birthday")
+	if !strings.Contains(r.Text, "партнёра") {
+		t.Errorf("date step = %q, want it to name the partner", r.Text)
+	}
+
+	r, _ = fsm.Handle(ctx, chatID, "15.05.1990")
+	if !strings.Contains(r.Text, "партнёра") {
+		t.Errorf("time step = %q, want it to name the partner", r.Text)
+	}
+
+	r, _ = fsm.Handle(ctx, chatID, "Не знаю время")
+	if !strings.Contains(r.Text, "родился партнёр") {
+		t.Errorf("place step = %q, want it to ask about the partner", r.Text)
+	}
+
+	r, _ = fsm.Handle(ctx, chatID, "Москва")
+	if !strings.Contains(r.Text, "Партнёр родил") {
+		t.Errorf("summary = %q, want the partner named", r.Text)
+	}
+}
+
+// Свои данные спрашиваются по-прежнему про себя.
+func TestFSMAsksAboutYouByDefault(t *testing.T) {
+	fsm := newTestFSM()
+	ctx := context.Background()
+	const chatID = 54
+
+	r, _ := fsm.Handle(ctx, chatID, "/birthday")
+	if strings.Contains(r.Text, "партнёра") {
+		t.Errorf("date step = %q, want it to ask about the user", r.Text)
+	}
+}
