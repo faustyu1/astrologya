@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -151,7 +152,8 @@ func run() error {
 	menu := bot.NewMenu(ui, storeAdapter, emoji,
 		cfg.TelegramChannel, cfg.TelegramBotUsername, flow.CatalogScreen)
 	owner := admin.New(cfg.AdminTelegramID, cfg.TelegramChannel, st, publisher, sender,
-		bot.NewMemberCounter(tgBot), cfg.OpenRouterDailyLimit, astro.Moscow.TZ)
+		bot.NewMemberCounter(tgBot), cfg.OpenRouterDailyLimit, astro.Moscow.TZ).
+		WithScreens(ui, ui, cfg.TelegramBotUsername)
 
 	handler := bot.NewHandler(tgBot, sender, ui, menu, fsm, storeAdapter, flow).WithAdmin(owner)
 	if err := handler.SetupCommands(ctx); err != nil {
@@ -261,16 +263,40 @@ func (a *storeAdapter) LinkReferral(ctx context.Context, inviterID, inviteeID in
 	return a.store.LinkReferral(ctx, inviterID, inviteeID)
 }
 
-func (a *storeAdapter) RefundPayment(ctx context.Context, chargeID string) (int64, error) {
-	return a.store.RefundPayment(ctx, chargeID)
+func (a *storeAdapter) RefundPayment(ctx context.Context, chargeID string) (int64, bool, error) {
+	r, err := a.store.RefundPayment(ctx, chargeID)
+	return r.UserID, r.ByAdmin, err
 }
 
 func (a *storeAdapter) RewardReferral(ctx context.Context, inviteeUserID int64) (int64, bool, error) {
 	return a.store.RewardReferral(ctx, inviteeUserID)
 }
 
-func (a *storeAdapter) UseFreeNatalCredit(ctx context.Context, userID int64) (bool, error) {
-	return a.store.UseFreeNatalCredit(ctx, userID)
+func (a *storeAdapter) UseCredit(ctx context.Context, userID int64, productCode string) (bool, error) {
+	return a.store.UseCredit(ctx, userID, productCode)
+}
+
+func (a *storeAdapter) Credits(ctx context.Context, userID int64) (map[string]int, error) {
+	return a.store.Credits(ctx, userID)
+}
+
+// RedeemPromo переводит отказы хранилища в ошибки пакета bot: тексты для
+// человека живут рядом с экранами, а не рядом с SQL.
+func (a *storeAdapter) RedeemPromo(ctx context.Context, code string, userID int64) (string, error) {
+	promo, err := a.store.RedeemPromo(ctx, code, userID)
+	switch {
+	case err == nil:
+		return promo.ProductCode, nil
+	case errors.Is(err, store.ErrPromoUsed):
+		return "", bot.ErrPromoUsed
+	case errors.Is(err, store.ErrPromoExhausted):
+		return "", bot.ErrPromoExhausted
+	case errors.Is(err, store.ErrPromoDisabled):
+		return "", bot.ErrPromoDisabled
+	case errors.Is(err, store.ErrPromoUnknown):
+		return "", bot.ErrPromoUnknown
+	}
+	return "", err
 }
 
 // liveSkySources — боевая реализация SkySources поверх внешних клиентов.

@@ -20,6 +20,106 @@ type fakeRepo struct {
 	banned    map[int64]string
 	unbanned  []int64
 	banErrors error
+
+	bannedList []store.User
+	payments   []store.PaymentInfo
+	// marked и restored — след, который оставляет возврат из админки.
+	marked   []int64
+	restored []int64
+	markErr  error
+
+	promos    []store.Promo
+	created   []store.Promo
+	createErr error
+	toggled   map[string]bool
+}
+
+func (f *fakeRepo) BannedUsers(context.Context, int) ([]store.User, error) {
+	return f.bannedList, nil
+}
+
+func (f *fakeRepo) RecentPayments(_ context.Context, limit, offset int) ([]store.PaymentInfo, error) {
+	if offset >= len(f.payments) {
+		return nil, nil
+	}
+	rest := f.payments[offset:]
+	if len(rest) > limit {
+		rest = rest[:limit]
+	}
+	return rest, nil
+}
+
+func (f *fakeRepo) CountPayments(context.Context) (int, error) { return len(f.payments), nil }
+
+func (f *fakeRepo) GetPaymentByID(_ context.Context, id int64) (store.PaymentInfo, error) {
+	for _, p := range f.payments {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return store.PaymentInfo{}, store.ErrNotFound
+}
+
+func (f *fakeRepo) MarkPaymentRefunded(ctx context.Context, id int64, by string) (store.PaymentInfo, error) {
+	if f.markErr != nil {
+		return store.PaymentInfo{}, f.markErr
+	}
+	p, err := f.GetPaymentByID(ctx, id)
+	if err != nil {
+		return store.PaymentInfo{}, err
+	}
+	f.marked = append(f.marked, id)
+	p.Status, p.RefundedBy = "refunded", by
+	for i := range f.payments {
+		if f.payments[i].ID == id {
+			f.payments[i] = p
+		}
+	}
+	return p, nil
+}
+
+func (f *fakeRepo) RestorePayment(_ context.Context, id int64) error {
+	f.restored = append(f.restored, id)
+	for i := range f.payments {
+		if f.payments[i].ID == id {
+			f.payments[i].Status, f.payments[i].RefundedBy = "paid", ""
+		}
+	}
+	return nil
+}
+
+func (f *fakeRepo) CreatePromo(_ context.Context, code, productCode string, maxUses int) (store.Promo, error) {
+	if f.createErr != nil {
+		return store.Promo{}, f.createErr
+	}
+	p := store.Promo{Code: code, ProductCode: productCode, MaxUses: maxUses, Active: true}
+	f.created = append(f.created, p)
+	f.promos = append(f.promos, p)
+	return p, nil
+}
+
+func (f *fakeRepo) ListPromos(context.Context, int) ([]store.Promo, error) { return f.promos, nil }
+
+func (f *fakeRepo) GetPromo(_ context.Context, code string) (store.Promo, error) {
+	for _, p := range f.promos {
+		if p.Code == code {
+			return p, nil
+		}
+	}
+	return store.Promo{}, store.ErrPromoUnknown
+}
+
+func (f *fakeRepo) SetPromoActive(_ context.Context, code string, active bool) error {
+	if f.toggled == nil {
+		f.toggled = map[string]bool{}
+	}
+	f.toggled[code] = active
+	for i := range f.promos {
+		if f.promos[i].Code == code {
+			f.promos[i].Active = active
+		}
+	}
+	return nil
 }
 
 func (f *fakeRepo) Stats(context.Context, time.Time) (store.Stats, error) {

@@ -2,12 +2,15 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
 
 	"github.com/mymmrac/telego"
+
+	"github.com/faustyu/astrologya/internal/orders"
 )
 
 // BirthStore — та часть хранилища, которая нужна диалогу о рождении и
@@ -19,13 +22,27 @@ type BirthStore interface {
 	// LinkReferral связывает приглашённого с пригласившим по внутренним id.
 	LinkReferral(ctx context.Context, inviterID, inviteeID int64) error
 	// RefundPayment помечает возврат, банит покупателя и гасит подписку.
-	RefundPayment(ctx context.Context, chargeID string) (userID int64, err error)
+	// byAdmin — возврат сделал владелец из админки: доступ тогда не трогаем.
+	RefundPayment(ctx context.Context, chargeID string) (userID int64, byAdmin bool, err error)
+	// RedeemPromo активирует промокод и возвращает код открытого товара.
+	// Отказы приходят как ErrPromo* этого пакета.
+	RedeemPromo(ctx context.Context, code string, userID int64) (productCode string, err error)
 }
 
-// AdminCommands — админские команды. Реализуется пакетом admin; Handle
-// возвращает true, если сообщение было админской командой.
+// Отказы промокода. Хранилище отвечает своими ошибками, адаптер переводит их
+// в эти: тексты для человека живут рядом с экранами, а не рядом с SQL.
+var (
+	ErrPromoUnknown   = errors.New("bot: promo unknown")
+	ErrPromoDisabled  = errors.New("bot: promo disabled")
+	ErrPromoExhausted = errors.New("bot: promo exhausted")
+	ErrPromoUsed      = errors.New("bot: promo already used")
+)
+
+// AdminCommands — админские команды. Реализуется пакетом admin; каждый метод
+// возвращает true, если апдейт был админским и обработан.
 type AdminCommands interface {
 	Handle(ctx context.Context, tgID, chatID int64, text string) bool
+	Navigate(ctx context.Context, tgID, chatID int64, messageID int, data string) bool
 }
 
 // UI — то, что нужно обработчику: экраны и ответы на нажатия кнопок.
@@ -36,6 +53,9 @@ type UI interface {
 
 // referralPrefix — параметр диплинка приглашения: t.me/bot?start=ref_<id>.
 const referralPrefix = "ref_"
+
+// promoPrefix — параметр диплинка промокода: t.me/bot?start=promo_<код>.
+const promoPrefix = "promo_"
 
 // fsmPrefix помечает кнопки диалога о данных рождения. В callback_data
 // уезжает сам текст ответа, поэтому машина состояний остаётся текстовой и
@@ -144,6 +164,14 @@ func (h *Handler) handleCallback(ctx context.Context, q *telego.CallbackQuery) {
 		Username:   q.From.Username,
 		FirstName:  q.From.FirstName,
 	}
+
+	// Кнопки админки разбираются первыми и по своему префиксу: владелец не
+	// банится и в пользовательские экраны не проваливается.
+	if h.admin != nil && h.admin.Navigate(ctx, buyer.TelegramID, buyer.ChatID,
+		q.Message.GetMessageID(), q.Data) {
+		return
+	}
+
 	if h.banned(ctx, buyer.TelegramID) {
 		h.send(ctx, buyer.ChatID, BannedMessage)
 		return
@@ -267,16 +295,86 @@ func (h *Handler) handleMessage(ctx context.Context, msg *telego.Message) {
 	h.open(ctx, buyer, screenMain)
 }
 
-// start обрабатывает /start вместе с диплинками из постов и приглашений.
+// start обрабатывает /start вместе с диплинками из постов, приглашений и
+// промокодов.
 func (h *Handler) start(ctx context.Context, b Buyer, args []string) {
 	if len(args) > 0 {
 		if args[0] == "order" {
 			h.open(ctx, b, screenCatalog)
 			return
 		}
+		if code, ok := strings.CutPrefix(args[0], promoPrefix); ok {
+			h.redeemPromo(ctx, b, code)
+			return
+		}
 		h.linkReferral(ctx, b, args[0])
 	}
 	h.open(ctx, b, screenMain)
+}
+
+// redeemPromo активирует промокод из диплинка. Каждый отказ объясняется
+// своими словами: «промокод не сработал» человеку ничего не говорит.
+func (h *Handler) redeemPromo(ctx context.Context, b Buyer, code string) {
+	if h.store == nil {
+		return
+	}
+
+	userID, err := h.store.CreateUser(ctx, b.TelegramID, b.Username, b.FirstName)
+	if err != nil {
+		slog.Error("create user failed", "err", err)
+		return
+	}
+
+	productCode, err := h.store.RedeemPromo(ctx, code, userID)
+	if err != nil {
+		slog.Info("promo not redeemed", "code", code, "tg_id", b.TelegramID, "reason", err)
+		h.showPromoResult(ctx, b, promoRefusal(err), false)
+		return
+	}
+
+	title := productCode
+	if p, ok := orders.ByCode(productCode); ok {
+		title = p.Title
+	}
+	slog.Info("promo redeemed", "code", code, "tg_id", b.TelegramID, "product", productCode)
+	h.showPromoResult(ctx, b, fmt.Sprintf("🎟 <b>Промокод принят</b>\n\n«%s» — бесплатно. "+
+		"Разбор считается по карте рождения: если данных ещё нет, бот спросит их по шагам.",
+		title), true)
+}
+
+// promoRefusal переводит отказ в человеческий текст.
+func promoRefusal(err error) string {
+	switch {
+	case errors.Is(err, ErrPromoUsed):
+		return "Этим промокодом ты уже пользовался — второй раз он не сработает."
+	case errors.Is(err, ErrPromoExhausted):
+		return "Промокод разобрали: свободных активаций не осталось."
+	case errors.Is(err, ErrPromoDisabled):
+		return "Промокод больше не действует."
+	case errors.Is(err, ErrPromoUnknown):
+		return "Такого промокода нет. Проверь ссылку — возможно, она обрезалась."
+	}
+	return "Промокод не удалось активировать. Попробуй ещё раз чуть позже."
+}
+
+// showPromoResult показывает итог активации с выходом дальше по кнопке.
+func (h *Handler) showPromoResult(ctx context.Context, b Buyer, text string, ok bool) {
+	target := screenMain
+	label := "🏠 В меню"
+	if ok {
+		target, label = screenCatalog, "🔮 Забрать разбор"
+	}
+
+	if h.ui == nil {
+		h.send(ctx, b.ChatID, text)
+		return
+	}
+	if _, err := h.ui.SendScreen(ctx, b.ChatID, Screen{
+		Text: text,
+		Rows: [][]MenuButton{{{Text: label, Data: navPrefix + target}}},
+	}); err != nil {
+		slog.Error("promo reply failed", "err", err)
+	}
 }
 
 // open показывает экран меню новым сообщением.
@@ -329,16 +427,25 @@ func (h *Handler) linkReferral(ctx context.Context, b Buyer, param string) {
 	}
 }
 
-// handleRefund закрывает доступ после возврата звёзд (спека §7.2).
+// handleRefund закрывает доступ после возврата звёзд (спека §7.2). Возврат,
+// сделанный владельцем из админки, приходит таким же сообщением — доступ в
+// этом случае остаётся, человек ничего не нарушал.
 func (h *Handler) handleRefund(ctx context.Context, msg *telego.Message) {
 	if h.store == nil {
 		return
 	}
 	charge := msg.RefundedPayment.TelegramPaymentChargeID
-	if _, err := h.store.RefundPayment(ctx, charge); err != nil {
+
+	_, byAdmin, err := h.store.RefundPayment(ctx, charge)
+	if err != nil {
 		slog.Error("refund handling failed", "charge_id", charge, "err", err)
 	}
-	slog.Info("payment refunded", "charge_id", charge, "tg_id", msg.From.ID)
+	slog.Info("payment refunded", "charge_id", charge, "tg_id", msg.From.ID, "by_admin", byAdmin)
+
+	if byAdmin {
+		h.send(ctx, msg.Chat.ID, "Звёзды за заказ вернулись тебе на счёт.")
+		return
+	}
 	h.send(ctx, msg.Chat.ID, "Звёзды возвращены. Доступ к разборам закрыт.")
 }
 

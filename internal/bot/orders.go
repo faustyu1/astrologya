@@ -63,8 +63,11 @@ type OrderStore interface {
 	// RewardReferral засчитывает первый заказ приглашённого и возвращает
 	// Telegram ID пригласившего вместе с признаком выданной награды.
 	RewardReferral(ctx context.Context, inviteeUserID int64) (inviterTgID int64, granted bool, err error)
-	// UseFreeNatalCredit тратит награду за приглашения, если она есть.
-	UseFreeNatalCredit(ctx context.Context, userID int64) (bool, error)
+	// UseCredit тратит бесплатный товар — награду за приглашения или
+	// промокод, — если он у человека есть.
+	UseCredit(ctx context.Context, userID int64, productCode string) (bool, error)
+	// Credits показывает накопленные бесплатные товары по кодам.
+	Credits(ctx context.Context, userID int64) (map[string]int, error)
 }
 
 // OrderFlow ведёт человека от кнопки до оплаченного заказа.
@@ -92,14 +95,27 @@ func NewOrderFlow(store OrderStore, ui OrderUI, sender Sender) *OrderFlow {
 }
 
 // CatalogScreen — экран разборов. Отдаётся наружу, чтобы меню могло
-// перерисовать им своё сообщение, а не слать новое.
-func (f *OrderFlow) CatalogScreen() Screen {
+// перерисовать им своё сообщение, а не слать новое. Цена зависит от человека:
+// товар, открытый промокодом или приглашениями, подписан как бесплатный.
+func (f *OrderFlow) CatalogScreen(ctx context.Context, b Buyer) (Screen, error) {
+	userID, err := f.store.EnsureUser(ctx, b.TelegramID, b.Username, b.FirstName)
+	if err != nil {
+		return Screen{}, err
+	}
+	credits, err := f.store.Credits(ctx, userID)
+	if err != nil {
+		return Screen{}, err
+	}
+
 	rows := make([][]MenuButton, 0, len(orders.Catalog)+1)
 	for _, p := range orders.Catalog {
 		label := p.Title
-		if p.IsFree() {
+		switch {
+		case p.IsFree():
 			label += " — бесплатно"
-		} else {
+		case credits[p.Code] > 0:
+			label += " — бесплатно 🎟"
+		default:
 			label += fmt.Sprintf(" — %d ⭐", p.PriceStars)
 		}
 		rows = append(rows, []MenuButton{{Text: label, Data: callbackPrefix + p.Code}})
@@ -111,12 +127,16 @@ func (f *OrderFlow) CatalogScreen() Screen {
 			"Всё считается по твоей карте рождения — реальные положения планет, " +
 			"а не общие слова. Выбери, что нужно.",
 		Rows: rows,
-	}
+	}, nil
 }
 
 // ShowMenu показывает каталог товаров новым сообщением.
-func (f *OrderFlow) ShowMenu(ctx context.Context, chatID int64) error {
-	_, err := f.ui.SendScreen(ctx, chatID, f.CatalogScreen())
+func (f *OrderFlow) ShowMenu(ctx context.Context, b Buyer) error {
+	s, err := f.CatalogScreen(ctx, b)
+	if err != nil {
+		return err
+	}
+	_, err = f.ui.SendScreen(ctx, b.ChatID, s)
 	return err
 }
 
@@ -250,22 +270,18 @@ func (f *OrderFlow) start(ctx context.Context, b Buyer, userID int64,
 		return f.reply(ctx, b, waitingMessage(p))
 	}
 
-	// Натальная карта, заработанная приглашениями, уходит в очередь без счёта.
-	if p.Code == orders.Natal {
-		free, err := f.store.UseFreeNatalCredit(ctx, userID)
-		if err != nil {
+	// Товар, открытый промокодом или приглашениями, уходит в очередь без счёта.
+	free, err := f.store.UseCredit(ctx, userID, p.Code)
+	if err != nil {
+		return err
+	}
+	if free {
+		if _, err := f.store.CreateOrder(ctx, userID, p.Code, "paid",
+			&chartID, partnerID, payload); err != nil {
 			return err
 		}
-		if free {
-			if _, err := f.store.CreateOrder(ctx, userID, p.Code, "paid",
-				&chartID, partnerID, payload); err != nil {
-				return err
-			}
-			f.rewardInviter(ctx, userID)
-			return f.reply(ctx, b,
-				"Это твоя бесплатная натальная карта за приглашённых друзей.\n"+
-					waitingMessage(p))
-		}
+		f.rewardInviter(ctx, userID)
+		return f.reply(ctx, b, "🎟 Этот разбор у тебя бесплатный.\n"+waitingMessage(p))
 	}
 
 	orderID, err := f.store.CreateOrder(ctx, userID, p.Code, "new", &chartID, partnerID, payload)

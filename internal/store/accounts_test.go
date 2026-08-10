@@ -41,8 +41,11 @@ func TestRefundBansAndStopsTheSubscription(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RefundPayment: %v", err)
 	}
-	if got != userID {
-		t.Errorf("refunded user = %d, want %d", got, userID)
+	if got.UserID != userID {
+		t.Errorf("refunded user = %d, want %d", got.UserID, userID)
+	}
+	if got.ByAdmin {
+		t.Error("a refund asked for by the buyer is not an admin refund")
 	}
 
 	subs, err := s.ActiveSubscriptions(ctx, time.Now())
@@ -143,19 +146,19 @@ func TestThreeReferralsGrantAFreeNatalChart(t *testing.T) {
 		}
 	}
 
-	credits, err := s.FreeNatalCredits(ctx, inviter)
+	credits, err := s.Credits(ctx, inviter)
 	if err != nil {
-		t.Fatalf("FreeNatalCredits: %v", err)
+		t.Fatalf("Credits: %v", err)
 	}
-	if credits != 1 {
-		t.Fatalf("credits = %d, want 1", credits)
+	if credits[ReferralRewardProduct] != 1 {
+		t.Fatalf("credits = %v, want one natal chart", credits)
 	}
 
-	used, err := s.UseFreeNatalCredit(ctx, inviter)
+	used, err := s.UseCredit(ctx, inviter, ReferralRewardProduct)
 	if err != nil || !used {
-		t.Fatalf("UseFreeNatalCredit = %v, err = %v", used, err)
+		t.Fatalf("UseCredit = %v, err = %v", used, err)
 	}
-	if used, _ := s.UseFreeNatalCredit(ctx, inviter); used {
+	if used, _ := s.UseCredit(ctx, inviter, ReferralRewardProduct); used {
 		t.Error("credit spent twice")
 	}
 }

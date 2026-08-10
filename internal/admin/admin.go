@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/faustyu/astrologya/internal/bot"
 	"github.com/faustyu/astrologya/internal/store"
 )
 
@@ -21,6 +22,32 @@ type Repo interface {
 	AllTelegramIDs(ctx context.Context) ([]int64, error)
 	BanUser(ctx context.Context, tgID int64, reason string) error
 	UnbanUser(ctx context.Context, tgID int64) error
+	BannedUsers(ctx context.Context, limit int) ([]store.User, error)
+
+	// Транзакции и возвраты.
+	RecentPayments(ctx context.Context, limit, offset int) ([]store.PaymentInfo, error)
+	CountPayments(ctx context.Context) (int, error)
+	GetPaymentByID(ctx context.Context, id int64) (store.PaymentInfo, error)
+	MarkPaymentRefunded(ctx context.Context, id int64, by string) (store.PaymentInfo, error)
+	RestorePayment(ctx context.Context, id int64) error
+
+	// Промокоды.
+	CreatePromo(ctx context.Context, code, productCode string, maxUses int) (store.Promo, error)
+	ListPromos(ctx context.Context, limit int) ([]store.Promo, error)
+	GetPromo(ctx context.Context, code string) (store.Promo, error)
+	SetPromoActive(ctx context.Context, code string, active bool) error
+}
+
+// UI — экраны админки. Реализуется тем же bot.TelegoUI, что рисует меню
+// пользователю: кнопки у владельца и у покупателя устроены одинаково.
+type UI interface {
+	SendScreen(ctx context.Context, chatID int64, s bot.Screen) (int, error)
+	EditScreen(ctx context.Context, chatID int64, messageID int, s bot.Screen) error
+}
+
+// Refunder возвращает звёзды через Bot API.
+type Refunder interface {
+	RefundStars(ctx context.Context, tgID int64, chargeID string) error
 }
 
 // Posts — работа с постами канала.
@@ -56,6 +83,17 @@ type Admin struct {
 	tz       *time.Location
 	now      func() time.Time
 	pause    time.Duration
+
+	// Кнопочная часть. Без неё админка остаётся текстовой: экраны просто
+	// некуда рисовать.
+	ui       UI
+	refunder Refunder
+	botUser  string
+
+	// Шаги, где кнопкой не обойтись, ждут следующего сообщения владельца.
+	// Апдейты разбираются по одному, поэтому синхронизация не нужна.
+	awaiting string
+	draft    string
 }
 
 func New(adminID int64, channel string, repo Repo, posts Posts, sender Sender,
@@ -65,6 +103,13 @@ func New(adminID int64, channel string, repo Repo, posts Posts, sender Sender,
 		id: adminID, channel: channel, repo: repo, posts: posts, sender: sender,
 		subs: subs, llmLimit: llmLimit, tz: tz, now: time.Now, pause: broadcastPause,
 	}
+}
+
+// WithScreens включает кнопочную админку: экраны, ссылки на промокоды и
+// возврат звёзд. Текстовые команды продолжают работать и без неё.
+func (a *Admin) WithScreens(ui UI, refunder Refunder, botUsername string) *Admin {
+	a.ui, a.refunder, a.botUser = ui, refunder, botUsername
+	return a
 }
 
 // Handle разбирает админскую команду. Возвращает false, если сообщение не
@@ -80,6 +125,13 @@ func (a *Admin) Handle(ctx context.Context, tgID, chatID int64, text string) boo
 	}
 	name, _, _ := strings.Cut(fields[0], "@")
 	args := fields[1:]
+
+	// Шаг экрана, который ждёт текст, важнее команд — кроме самих команд:
+	// набранная команда должна прерывать ожидание, а не улетать в рассылку.
+	if a.awaiting != "" && !strings.HasPrefix(name, "/") {
+		a.acceptInput(ctx, chatID, text)
+		return true
+	}
 
 	switch name {
 	case "/stats":
@@ -97,14 +149,25 @@ func (a *Admin) Handle(ctx context.Context, tgID, chatID int64, text string) boo
 	case "/broadcast":
 		a.reply(ctx, chatID, a.broadcast(ctx, text))
 	case "/admin":
-		a.reply(ctx, chatID, adminHelp)
+		a.openMain(ctx, chatID)
 	default:
 		return false
 	}
 	return true
 }
 
-const adminHelp = "<b>Админка</b>\n" +
+// openMain показывает главный экран админки, а без кнопок — старую справку.
+func (a *Admin) openMain(ctx context.Context, chatID int64) {
+	if a.ui == nil {
+		a.reply(ctx, chatID, adminHelp)
+		return
+	}
+	if _, err := a.ui.SendScreen(ctx, chatID, a.mainScreen(ctx)); err != nil {
+		slog.Error("admin screen failed", "err", err)
+	}
+}
+
+const adminHelp = "<b>Команды</b>\n" +
 	"/stats — цифры\n" +
 	"/health — джобы, очередь, лимиты\n" +
 	"/preview daily|sky|evening [ДД.ММ.ГГГГ]\n" +
@@ -285,7 +348,12 @@ func (a *Admin) broadcast(ctx context.Context, raw string) string {
 	if text == "" {
 		return "Нужен текст: /broadcast Привет!"
 	}
+	return a.broadcastTo(ctx, text)
+}
 
+// broadcastTo — сама доставка. Отделена от разбора команды, потому что тот
+// же текст приходит и с экрана рассылки, где команды нет.
+func (a *Admin) broadcastTo(ctx context.Context, text string) string {
 	ids, err := a.repo.AllTelegramIDs(ctx)
 	if err != nil {
 		return "Не смог получить список получателей: " + err.Error()

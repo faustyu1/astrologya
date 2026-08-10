@@ -32,8 +32,8 @@ func (f *fakeMenuStore) DeleteUser(_ context.Context, tgID int64) error {
 
 func newTestMenu(store *fakeMenuStore) (*Menu, *fakeUI) {
 	ui := &fakeUI{}
-	catalog := func() Screen {
-		return Screen{Text: "каталог", Rows: [][]MenuButton{backRow(screenMain)}}
+	catalog := func(context.Context, Buyer) (Screen, error) {
+		return Screen{Text: "каталог", Rows: [][]MenuButton{backRow(screenMain)}}, nil
 	}
 	return NewMenu(ui, store, render.NewEmojiRenderer(false),
 		"@astro_channel", "@astro_bot", catalog), ui
@@ -120,7 +120,8 @@ func TestMainScreenLinksTheChannel(t *testing.T) {
 func TestMainScreenSkipsTheChannelButtonWithoutAUsername(t *testing.T) {
 	ui := &fakeUI{}
 	m := NewMenu(ui, &fakeMenuStore{}, render.NewEmojiRenderer(false),
-		"-1001234567890", "@astro_bot", func() Screen { return Screen{} })
+		"-1001234567890", "@astro_bot",
+		func(context.Context, Buyer) (Screen, error) { return Screen{}, nil })
 
 	for _, row := range m.mainScreen().Rows {
 		for _, b := range row {

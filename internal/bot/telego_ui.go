@@ -112,6 +112,15 @@ func (u *TelegoUI) AnswerPreCheckout(ctx context.Context, queryID string, ok boo
 	})
 }
 
+// RefundStars возвращает звёзды за платёж. Telegram присылает покупателю
+// служебное сообщение о возврате, поэтому отдельно уведомлять его не нужно.
+func (u *TelegoUI) RefundStars(ctx context.Context, tgID int64, chargeID string) error {
+	return u.bot.RefundStarPayment(ctx, &telego.RefundStarPaymentParams{
+		UserID:                  tgID,
+		TelegramPaymentChargeID: chargeID,
+	})
+}
+
 func (u *TelegoUI) AnswerCallback(ctx context.Context, queryID string) error {
 	return u.bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 		CallbackQueryID: queryID,

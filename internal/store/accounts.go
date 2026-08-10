@@ -12,49 +12,81 @@ import (
 // открывают бесплатную натальную карту (спека §7.3).
 const ReferralsForReward = 3
 
+// ReferralRewardProduct — товар, который открывают приглашения.
+const ReferralRewardProduct = "natal"
+
 // ErrSelfReferral — попытка пригласить самого себя.
 var ErrSelfReferral = errors.New("store: self referral")
 
 // ErrAlreadyReferred — приглашённый уже привязан к кому-то.
 var ErrAlreadyReferred = errors.New("store: already referred")
 
-// RefundPayment обрабатывает возврат: помечает платёж, банит пользователя и
-// гасит его подписку. Всё одной транзакцией — половинчатое состояние здесь
-// означало бы, что человек получил деньги назад и остался с доступом.
-func (s *Store) RefundPayment(ctx context.Context, chargeID string) (int64, error) {
+// Refund — итог обработки возврата, о котором сообщил Telegram.
+type Refund struct {
+	UserID int64
+	// ByAdmin — возврат начала админка, платёж помечен ещё до вызова Bot API.
+	ByAdmin bool
+}
+
+// RefundPayment обрабатывает возврат, о котором пришло служебное сообщение:
+// помечает платёж, банит пользователя и гасит его подписку. Всё одной
+// транзакцией — половинчатое состояние здесь означало бы, что человек получил
+// деньги назад и остался с доступом.
+//
+// Возврат, начатый из админки, приходит таким же сообщением, но платёж уже
+// помечен: тогда ничего не делаем. Вернуть звёзды по своей воле и тут же
+// закрыть человеку доступ — не то, чего хотел владелец.
+func (s *Store) RefundPayment(ctx context.Context, chargeID string) (Refund, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("store: refund: %w", err)
+		return Refund{}, fmt.Errorf("store: refund: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	var userID int64
+	var (
+		paymentID  int64
+		orderID    int64
+		userID     int64
+		status     string
+		refundedBy string
+	)
 	err = tx.QueryRow(ctx, `
-		UPDATE payments SET status = 'refunded', refunded_at = now()
-		WHERE telegram_payment_charge_id = $1
-		RETURNING user_id`, chargeID).Scan(&userID)
+		SELECT id, order_id, user_id, status, COALESCE(refunded_by, '')
+		FROM payments WHERE telegram_payment_charge_id = $1 FOR UPDATE`, chargeID,
+	).Scan(&paymentID, &orderID, &userID, &status, &refundedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrNotFound
+		return Refund{}, ErrNotFound
 	}
 	if err != nil {
-		return 0, fmt.Errorf("store: refund payment: %w", err)
+		return Refund{}, fmt.Errorf("store: lock payment: %w", err)
+	}
+	if status == "refunded" && refundedBy == RefundByAdmin {
+		return Refund{UserID: userID, ByAdmin: true}, nil
 	}
 
+	if _, err := tx.Exec(ctx, `
+		UPDATE payments SET status = 'refunded', refunded_at = now(), refunded_by = $2
+		WHERE id = $1`, paymentID, RefundByUser); err != nil {
+		return Refund{}, fmt.Errorf("store: refund payment: %w", err)
+	}
+	if err := cancelOrder(ctx, tx, orderID); err != nil {
+		return Refund{}, err
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE users SET is_banned = true, ban_reason = 'refund' WHERE id = $1`,
 		userID); err != nil {
-		return 0, fmt.Errorf("store: ban after refund: %w", err)
+		return Refund{}, fmt.Errorf("store: ban after refund: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE subscriptions SET active = false WHERE user_id = $1 AND active`,
 		userID); err != nil {
-		return 0, fmt.Errorf("store: stop subscription after refund: %w", err)
+		return Refund{}, fmt.Errorf("store: stop subscription after refund: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("store: refund commit: %w", err)
+		return Refund{}, fmt.Errorf("store: refund commit: %w", err)
 	}
-	return userID, nil
+	return Refund{UserID: userID}, nil
 }
 
 // BanUser закрывает доступ по Telegram ID.
@@ -148,35 +180,33 @@ func (s *Store) RewardReferral(ctx context.Context, inviteeID int64) (int64, boo
 	if count%ReferralsForReward != 0 {
 		return inviterTgID, false, nil
 	}
-	if _, err := s.pool.Exec(ctx,
-		`UPDATE users SET free_natal_credits = free_natal_credits + 1 WHERE id = $1`,
-		inviterID); err != nil {
-		return 0, false, fmt.Errorf("store: grant natal credit: %w", err)
+	// Награда — тот же кредит, что выдаёт промокод: механизм бесплатного
+	// товара в боте один.
+	if err := grantCredit(ctx, s.pool, inviterID, ReferralRewardProduct, 1); err != nil {
+		return 0, false, err
 	}
 	return inviterTgID, true, nil
 }
 
-// UseFreeNatalCredit тратит один кредит, если он есть.
-func (s *Store) UseFreeNatalCredit(ctx context.Context, userID int64) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE users SET free_natal_credits = free_natal_credits - 1
-		WHERE id = $1 AND free_natal_credits > 0`, userID)
+// BannedUsers возвращает закрытые доступы для экрана банов в админке.
+func (s *Store) BannedUsers(ctx context.Context, limit int) ([]User, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, tg_id, COALESCE(username, ''), COALESCE(first_name, ''),
+		       created_at, is_banned, COALESCE(ban_reason, ''), free_transit_used
+		FROM users WHERE is_banned ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
-		return false, fmt.Errorf("store: use natal credit: %w", err)
+		return nil, fmt.Errorf("store: banned users: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
-}
+	defer rows.Close()
 
-// FreeNatalCredits показывает, сколько бесплатных карт накоплено.
-func (s *Store) FreeNatalCredits(ctx context.Context, userID int64) (int, error) {
-	var n int
-	err := s.pool.QueryRow(ctx,
-		`SELECT free_natal_credits FROM users WHERE id = $1`, userID).Scan(&n)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrNotFound
+	var out []User
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(&u.ID, &u.TelegramID, &u.Username, &u.FirstName,
+			&u.CreatedAt, &u.IsBanned, &u.BanReason, &u.FreeTransitUsed); err != nil {
+			return nil, fmt.Errorf("store: scan banned user: %w", err)
+		}
+		out = append(out, u)
 	}
-	if err != nil {
-		return 0, fmt.Errorf("store: free natal credits: %w", err)
-	}
-	return n, nil
+	return out, rows.Err()
 }

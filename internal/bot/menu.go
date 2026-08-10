@@ -61,11 +61,11 @@ type Menu struct {
 	botUser string
 	// catalog отдаёт экран разборов. Каталог живёт в OrderFlow, а меню
 	// только показывает его, поэтому связь — функцией, а не зависимостью.
-	catalog func() Screen
+	catalog func(ctx context.Context, b Buyer) (Screen, error)
 }
 
 func NewMenu(ui MenuUI, store MenuStore, emoji *render.EmojiRenderer,
-	channel, botUser string, catalog func() Screen,
+	channel, botUser string, catalog func(ctx context.Context, b Buyer) (Screen, error),
 ) *Menu {
 	return &Menu{ui: ui, store: store, emoji: emoji,
 		channel: channel, botUser: botUser, catalog: catalog}
@@ -120,7 +120,7 @@ func (m *Menu) Navigate(ctx context.Context, b Buyer, messageID int, data string
 func (m *Menu) screen(ctx context.Context, name string, b Buyer) (Screen, error) {
 	switch name {
 	case screenCatalog:
-		return m.catalog(), nil
+		return m.catalog(ctx, b)
 	case screenBirth:
 		return m.birthScreen(ctx, b)
 	case screenInvite:

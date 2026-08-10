@@ -29,11 +29,12 @@ type fakeOrderStore struct {
 	freeMarked []int64
 	orderOwner map[int64]string
 	// referrals: кого наградили и была ли выдана карта.
-	inviterTgID  int64
-	grantCredit  bool
-	rewarded     []int64
-	natalCredits int
-	creditsUsed  int
+	inviterTgID int64
+	grantCredit bool
+	rewarded    []int64
+	// credits — бесплатные товары по кодам: промокод и награда за друзей.
+	credits     map[string]int
+	creditsUsed int
 }
 
 func (f *fakeOrderStore) RewardReferral(_ context.Context, inviteeUserID int64) (int64, bool, error) {
@@ -41,13 +42,17 @@ func (f *fakeOrderStore) RewardReferral(_ context.Context, inviteeUserID int64) 
 	return f.inviterTgID, f.grantCredit, nil
 }
 
-func (f *fakeOrderStore) UseFreeNatalCredit(context.Context, int64) (bool, error) {
-	if f.natalCredits <= 0 {
+func (f *fakeOrderStore) UseCredit(_ context.Context, _ int64, productCode string) (bool, error) {
+	if f.credits[productCode] <= 0 {
 		return false, nil
 	}
-	f.natalCredits--
+	f.credits[productCode]--
 	f.creditsUsed++
 	return true, nil
+}
+
+func (f *fakeOrderStore) Credits(context.Context, int64) (map[string]int, error) {
+	return f.credits, nil
 }
 
 func (f *fakeOrderStore) EnsureUser(context.Context, int64, string, string) (int64, error) {
@@ -193,7 +198,7 @@ func newFlow(t *testing.T, st *fakeOrderStore) (*OrderFlow, *fakeUI, *fakeSender
 func TestMenuOffersTheWholeCatalog(t *testing.T) {
 	flow, ui, _ := newFlow(t, &fakeOrderStore{})
 
-	if err := flow.ShowMenu(context.Background(), 555); err != nil {
+	if err := flow.ShowMenu(context.Background(), testBuyer()); err != nil {
 		t.Fatalf("ShowMenu: %v", err)
 	}
 	if len(ui.screens) != 1 {
@@ -424,7 +429,7 @@ func TestPreCheckoutRejectsGarbagePayload(t *testing.T) {
 }
 
 func TestFreeNatalCreditSkipsTheInvoice(t *testing.T) {
-	st := &fakeOrderStore{charts: []int64{7}, natalCredits: 1}
+	st := &fakeOrderStore{charts: []int64{7}, credits: map[string]int{orders.Natal: 1}}
 	flow, ui, sender := newFlow(t, st)
 
 	if err := flow.Select(context.Background(), testBuyer(), orders.Natal); err != nil {
@@ -439,13 +444,13 @@ func TestFreeNatalCreditSkipsTheInvoice(t *testing.T) {
 	if st.creditsUsed != 1 {
 		t.Errorf("credits used = %d, want 1", st.creditsUsed)
 	}
-	if len(sender.sent) == 0 || !strings.Contains(sender.sent[0], "бесплатная натальная карта") {
+	if len(sender.sent) == 0 || !strings.Contains(sender.sent[0], "бесплатный") {
 		t.Errorf("reply = %v, want an explanation of the free chart", sender.sent)
 	}
 }
 
 func TestSecondNatalOrderIsChargedAgain(t *testing.T) {
-	st := &fakeOrderStore{charts: []int64{7}, natalCredits: 1}
+	st := &fakeOrderStore{charts: []int64{7}, credits: map[string]int{orders.Natal: 1}}
 	flow, ui, _ := newFlow(t, st)
 	ctx := context.Background()
 

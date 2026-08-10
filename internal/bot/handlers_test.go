@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/mymmrac/telego"
+
+	"github.com/faustyu/astrologya/internal/orders"
 )
 
 func TestResolveChatID(t *testing.T) {
@@ -32,12 +34,18 @@ func TestResolveChatID(t *testing.T) {
 
 // fakeBirthStore закрывает интерфейс BirthStore для проверок доступа.
 type fakeBirthStore struct {
-	banned     bool
-	userID     int64
-	refunded   []string
-	refundErr  error
-	referrals  [][2]int64
-	referalErr error
+	banned        bool
+	userID        int64
+	refunded      []string
+	refundErr     error
+	refundByAdmin bool
+	referrals     [][2]int64
+	referalErr    error
+	// promo — код, который сработает, и товар, который он открывает.
+	promo        string
+	promoProduct string
+	promoErr     error
+	redeemed     []string
 }
 
 func (f *fakeBirthStore) CreateUser(context.Context, int64, string, string) (int64, error) {
@@ -58,9 +66,20 @@ func (f *fakeBirthStore) LinkReferral(_ context.Context, inviterID, inviteeID in
 	return f.referalErr
 }
 
-func (f *fakeBirthStore) RefundPayment(_ context.Context, chargeID string) (int64, error) {
+func (f *fakeBirthStore) RefundPayment(_ context.Context, chargeID string) (int64, bool, error) {
 	f.refunded = append(f.refunded, chargeID)
-	return f.userID, f.refundErr
+	return f.userID, f.refundByAdmin, f.refundErr
+}
+
+func (f *fakeBirthStore) RedeemPromo(_ context.Context, code string, _ int64) (string, error) {
+	f.redeemed = append(f.redeemed, code)
+	if f.promoErr != nil {
+		return "", f.promoErr
+	}
+	if code != f.promo {
+		return "", ErrPromoUnknown
+	}
+	return f.promoProduct, nil
 }
 
 func testMessage(text string) *telego.Message {
@@ -223,4 +242,74 @@ func TestBirthButtonRestartsTheDialog(t *testing.T) {
 	if got := ui.last(t).Text; !strings.Contains(got, "дату рождения") {
 		t.Errorf("restarted dialog asks %q, want the date question", got)
 	}
+}
+
+// Промокод приходит диплинком, как приглашение, и сразу открывает товар.
+func TestPromoDeepLinkOpensTheProduct(t *testing.T) {
+	store := &fakeBirthStore{userID: 7, promo: "SUMMER", promoProduct: orders.Natal}
+	h, ui := newTestHandler(store)
+
+	h.handleMessage(context.Background(), testMessage("/start promo_SUMMER"))
+
+	if len(store.redeemed) != 1 || store.redeemed[0] != "SUMMER" {
+		t.Fatalf("redeemed = %v, want the code from the link", store.redeemed)
+	}
+	got := ui.last(t)
+	if !strings.Contains(got.Text, "Натальная карта") {
+		t.Errorf("reply = %q, want the product name", got.Text)
+	}
+	// Тупика быть не должно: из ответа ведёт кнопка в каталог.
+	if !hasButton(buttonsOf(got), navPrefix+screenCatalog) {
+		t.Errorf("promo reply offers no way to the catalog: %#v", got.Rows)
+	}
+}
+
+// Каждый отказ объясняется своими словами, иначе человек не поймёт, что делать.
+func TestPromoRefusalsSpeakPlainly(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{ErrPromoUsed, "уже пользовался"},
+		{ErrPromoExhausted, "разобрали"},
+		{ErrPromoDisabled, "не действует"},
+		{ErrPromoUnknown, "Такого промокода нет"},
+	} {
+		store := &fakeBirthStore{userID: 7, promoErr: tc.err}
+		h, ui := newTestHandler(store)
+
+		h.handleMessage(context.Background(), testMessage("/start promo_X"))
+
+		if got := ui.last(t).Text; !strings.Contains(got, tc.want) {
+			t.Errorf("%v explained as %q, want it to mention %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+// Возврат, сделанный владельцем, не закрывает покупателю доступ.
+func TestAdminRefundKeepsTheAccess(t *testing.T) {
+	store := &fakeBirthStore{refundByAdmin: true}
+	sender := &fakeSender{}
+	h := &Handler{sender: sender, store: store}
+
+	msg := testMessage("")
+	msg.RefundedPayment = &telego.RefundedPayment{
+		Currency:                "XTR",
+		TotalAmount:             150,
+		TelegramPaymentChargeID: "charge-2",
+	}
+	h.handleMessage(context.Background(), msg)
+
+	if len(sender.sent) != 1 || strings.Contains(sender.sent[0], "закрыт") {
+		t.Errorf("reply = %v, want a refund notice without the ban", sender.sent)
+	}
+}
+
+// buttonsOf собирает кнопки экрана в один список.
+func buttonsOf(s Screen) []MenuButton {
+	var out []MenuButton
+	for _, row := range s.Rows {
+		out = append(out, row...)
+	}
+	return out
 }
