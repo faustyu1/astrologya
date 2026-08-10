@@ -3,6 +3,8 @@ package config
 import (
 	"testing"
 	"time"
+
+	"github.com/faustyu/astrologya/internal/llm"
 )
 
 func TestLoadRequiresToken(t *testing.T) {
@@ -28,11 +30,11 @@ func TestLoadParsesModelsAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(c.OpenRouterModels) != 2 || c.OpenRouterModels[1] != "c/d:free" {
-		t.Fatalf("models = %#v, want two trimmed entries", c.OpenRouterModels)
+	if len(c.LLMModels) != 2 || c.LLMModels[1] != "c/d:free" {
+		t.Fatalf("models = %#v, want two trimmed entries", c.LLMModels)
 	}
-	if len(c.OpenRouterAPIKeys) != 1 || c.OpenRouterAPIKeys[0] != "k" {
-		t.Fatalf("keys = %#v, want the single key", c.OpenRouterAPIKeys)
+	if len(c.LLMAPIKeys) != 1 || c.LLMAPIKeys[0] != "k" {
+		t.Fatalf("keys = %#v, want the single key", c.LLMAPIKeys)
 	}
 	if c.OpenRouterDailyLimit != 1000 {
 		t.Fatalf("daily limit = %d, want default 1000", c.OpenRouterDailyLimit)
@@ -144,9 +146,90 @@ func TestLoadParsesSeveralAPIKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(c.OpenRouterAPIKeys) != 2 || c.OpenRouterAPIKeys[1] != "sk-two" {
-		t.Fatalf("keys = %#v, want two trimmed entries", c.OpenRouterAPIKeys)
+	if len(c.LLMAPIKeys) != 2 || c.LLMAPIKeys[1] != "sk-two" {
+		t.Fatalf("keys = %#v, want two trimmed entries", c.LLMAPIKeys)
 	}
+}
+
+// Провайдер по умолчанию — OpenRouter: старый .env без LLM_PROVIDER должен
+// работать как работал.
+func TestLoadDefaultsToOpenRouter(t *testing.T) {
+	setBase(t)
+	t.Setenv("OPENROUTER_API_KEY", "or-key")
+	t.Setenv("OPENROUTER_MODELS", "a/b:free")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.LLMProvider != llm.OpenRouter {
+		t.Fatalf("provider = %q, want openrouter", c.LLMProvider)
+	}
+	if len(c.LLMAPIKeys) != 1 || c.LLMAPIKeys[0] != "or-key" {
+		t.Fatalf("keys = %#v, want the OpenRouter key", c.LLMAPIKeys)
+	}
+}
+
+// С LLM_PROVIDER=google берутся ключи и модели Google, а ключи OpenRouter
+// игнорируются — иначе переключатель ничего не переключает.
+func TestLoadSwitchesToGoogle(t *testing.T) {
+	setBase(t)
+	t.Setenv("OPENROUTER_API_KEY", "or-key")
+	t.Setenv("OPENROUTER_MODELS", "a/b:free")
+	t.Setenv("LLM_PROVIDER", "google")
+	t.Setenv("GOOGLE_API_KEYS", `"g-one","g-two"`)
+	t.Setenv("GOOGLE_MODELS", "gemini-2.5-flash, gemini-2.0-flash")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.LLMProvider != llm.Google {
+		t.Fatalf("provider = %q, want google", c.LLMProvider)
+	}
+	// Кавычки, если они всё же дошли до процесса, в ключ попасть не должны.
+	if len(c.LLMAPIKeys) != 2 || c.LLMAPIKeys[0] != "g-one" || c.LLMAPIKeys[1] != "g-two" {
+		t.Fatalf("keys = %#v, want two unquoted Google keys", c.LLMAPIKeys)
+	}
+	if len(c.LLMModels) != 2 || c.LLMModels[1] != "gemini-2.0-flash" {
+		t.Fatalf("models = %#v, want two Google models", c.LLMModels)
+	}
+}
+
+// Ключи OpenRouter не заменяют пустой GOOGLE_API_KEYS: молча уйти к другому
+// провайдеру хуже, чем не подняться.
+func TestLoadRequiresKeysOfSelectedProvider(t *testing.T) {
+	setBase(t)
+	t.Setenv("OPENROUTER_API_KEY", "or-key")
+	t.Setenv("OPENROUTER_MODELS", "a/b:free")
+	t.Setenv("LLM_PROVIDER", "google")
+	t.Setenv("GOOGLE_API_KEYS", "")
+	t.Setenv("GOOGLE_MODELS", "gemini-2.5-flash")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("expected an error when GOOGLE_API_KEYS is empty")
+	}
+}
+
+func TestLoadRejectsUnknownProvider(t *testing.T) {
+	setBase(t)
+	t.Setenv("OPENROUTER_API_KEY", "k")
+	t.Setenv("OPENROUTER_MODELS", "m")
+	t.Setenv("LLM_PROVIDER", "openai")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("expected an error for an unknown provider")
+	}
+}
+
+// setBase выставляет всё обязательное, кроме настроек модели: их каждый тест
+// задаёт сам.
+func setBase(t *testing.T) {
+	t.Helper()
+	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
+	t.Setenv("TELEGRAM_CHANNEL", "@c")
+	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("LLM_PROVIDER", "")
 }
 
 func TestLoadRequiresAtLeastOneAPIKey(t *testing.T) {

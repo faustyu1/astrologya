@@ -43,12 +43,21 @@ cd ~/astrologya && cp .env.example .env
 | `TELEGRAM_BOT_USERNAME` | юзернейм бота без `@` — из него строятся диплинки |
 | `TELEGRAM_CHANNEL` | канал для постов, `@astrologyanescam` |
 | `ADMIN_TELEGRAM_ID` | твой Telegram ID — под ним работают админ-команды |
+| `LLM_PROVIDER` | `openrouter` (по умолчанию) или `google` — чей API дёргать |
 | `OPENROUTER_API_KEY` | ключ OpenRouter; можно несколько через запятую — исчерпанный ключ уступает следующему |
 | `OPENROUTER_MODELS` | список моделей через запятую, в порядке фолбэка |
+| `GOOGLE_API_KEYS` | ключи Google AI Studio через запятую, без кавычек вокруг каждого (нужны при `LLM_PROVIDER=google`) |
+| `GOOGLE_MODELS` | модели Google через запятую, например `gemini-2.5-flash,gemini-2.0-flash` |
 | `NASA_API_KEY` | ключ APOD (можно `DEMO_KEY`, но лимиты низкие) |
 | `POSTGRES_PASSWORD` | свой пароль: `openssl rand -hex 24` |
 
 `.env` в git не попадает и попасть не должен — он в `.gitignore`.
+
+Провайдер переключается одной строкой в `.env` и перезапуском бота
+(`docker compose up -d bot`): пересборка не нужна, оба API говорят на одном
+диалекте. Заполнять оба набора ключей не обязательно — берётся только тот,
+что выбран в `LLM_PROVIDER`; чей API отвечает, видно в логе строкой
+`llm provider selected`.
 
 ## 4. Запуск
 

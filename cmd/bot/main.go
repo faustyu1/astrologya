@@ -79,8 +79,13 @@ func run() error {
 		}
 	}
 
+	// Провайдер переключается переменной окружения, поэтому в логе видно, чей
+	// API отвечает: иначе непонятно, чьи это лимиты и чьи ключи кончились.
+	slog.Info("llm provider selected", "provider", cfg.LLMProvider,
+		"keys", len(cfg.LLMAPIKeys), "models", cfg.LLMModels)
+
 	guard := llm.NewGuard(
-		llm.NewClient(cfg.OpenRouterAPIKeys, cfg.OpenRouterModels,
+		llm.NewClient(cfg.LLMProvider, cfg.LLMAPIKeys, cfg.LLMModels,
 			&http.Client{Timeout: cfg.LLMTimeout}),
 		st, cfg.OpenRouterDailyLimit, llm.MinInterval,
 	)

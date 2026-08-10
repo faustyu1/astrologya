@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/faustyu/astrologya/internal/astro"
+	"github.com/faustyu/astrologya/internal/config"
 	"github.com/faustyu/astrologya/internal/content"
 	"github.com/faustyu/astrologya/internal/external"
 	"github.com/faustyu/astrologya/internal/llm"
@@ -19,9 +20,9 @@ import (
 // отправляя. Telegram и база не нужны, поэтому режим работает на пустом
 // конфиге — им удобно смотреть завтрашний пост до публикации.
 //
-// Если заданы OPENROUTER_API_KEY и OPENROUTER_MODELS, дополнительно
-// дёргается модель. Клиент берётся без Guard: разовый ручной прогон не
-// должен зависеть от базы, в которой живут кэш и счётчик квоты.
+// Если у выбранного в LLM_PROVIDER провайдера заданы ключи и модели,
+// дополнительно дёргается модель. Клиент берётся без Guard: разовый ручной
+// прогон не должен зависеть от базы, в которой живут кэш и счётчик квоты.
 func preview(ctx context.Context) error {
 	ephePath := os.Getenv("SWE_EPHE_PATH")
 	if ephePath == "" {
@@ -54,8 +55,11 @@ func preview(ctx context.Context) error {
 	fmt.Println(content.FormatSnapshot(snapshot))
 
 	var gen *content.Generator
-	key, models := os.Getenv("OPENROUTER_API_KEY"), os.Getenv("OPENROUTER_MODELS")
-	if key != "" && models != "" {
+	provider, keys, models, err := config.LLMSettings()
+	if err != nil {
+		return err
+	}
+	if len(keys) > 0 && len(models) > 0 {
 		timeout := llm.DefaultTimeout
 		if v := os.Getenv("LLM_TIMEOUT"); v != "" {
 			parsed, err := time.ParseDuration(v)
@@ -64,11 +68,12 @@ func preview(ctx context.Context) error {
 			}
 			timeout = parsed
 		}
-		fmt.Printf("\n… спрашиваю модель (%s), таймаут %s\n", models, timeout)
-		gen = content.NewGenerator(llm.NewClient(splitList(key), splitList(models),
+		fmt.Printf("\n… спрашиваю модель (%s, %s), таймаут %s\n",
+			provider, strings.Join(models, ", "), timeout)
+		gen = content.NewGenerator(llm.NewClient(provider, keys, models,
 			&http.Client{Timeout: timeout}))
 	} else {
-		fmt.Println("! OPENROUTER_API_KEY или OPENROUTER_MODELS не заданы — модель не вызывалась")
+		fmt.Printf("! ключи или модели провайдера %s не заданы — модель не вызывалась\n", provider)
 	}
 
 	emoji := render.NewEmojiRenderer(false)
@@ -167,16 +172,4 @@ func previewEvening(gen *content.Generator, snapshot astro.Snapshot, emoji *rend
 
 func section(title string) {
 	fmt.Printf("\n===== %s =====\n", title)
-}
-
-// splitList повторяет разбор списков через запятую из config, который в
-// этом режиме не загружается: так задаются и модели, и ключи.
-func splitList(v string) []string {
-	var out []string
-	for _, m := range strings.Split(v, ",") {
-		if m = strings.TrimSpace(m); m != "" {
-			out = append(out, m)
-		}
-	}
-	return out
 }

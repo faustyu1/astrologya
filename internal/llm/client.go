@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-const defaultBaseURL = "https://openrouter.ai/api/v1"
-
 // DefaultTimeout рассчитан на медленные бесплатные модели: крупные из них
 // отдают ответ на двенадцать знаков минутами. Пост генерируется заранее по
 // расписанию, поэтому долгое ожидание здесь никому не мешает.
@@ -40,10 +38,11 @@ type Response struct {
 }
 
 type Client struct {
-	keys    []string
-	models  []string
-	http    *http.Client
-	baseURL string
+	provider Provider
+	keys     []string
+	models   []string
+	http     *http.Client
+	baseURL  string
 
 	mu sync.Mutex
 	// key — с какого ключа начинать перебор: последний, который сработал.
@@ -52,14 +51,20 @@ type Client struct {
 	key int
 }
 
-func NewClient(apiKeys []string, models []string, httpClient *http.Client) *Client {
+func NewClient(provider Provider, apiKeys []string, models []string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: DefaultTimeout}
 	}
 	if len(apiKeys) == 0 {
 		apiKeys = []string{""}
 	}
-	return &Client{keys: apiKeys, models: models, http: httpClient, baseURL: defaultBaseURL}
+	return &Client{
+		provider: provider,
+		keys:     apiKeys,
+		models:   models,
+		http:     httpClient,
+		baseURL:  provider.BaseURL(),
+	}
 }
 
 // keyOrder возвращает порядок ключей, начиная с последнего сработавшего.
@@ -82,7 +87,7 @@ func (c *Client) useKey(i int) {
 	c.mu.Unlock()
 }
 
-// SetBaseURL переопределяет адрес API. Нужен только тестам.
+// SetBaseURL переопределяет адрес провайдера. Нужен только тестам.
 func (c *Client) SetBaseURL(u string) { c.baseURL = u }
 
 // Complete проходит по цепочке моделей и возвращает первый валидный ответ.
@@ -129,7 +134,7 @@ func (c *Client) tryModel(ctx context.Context, model string, key int,
 		// невалидный формат, — повтором с указанием на ошибку.
 		if errors.Is(err, errNoJSON) && attempt < attemptsPerModel {
 			slog.Warn("llm output has no json",
-				"model", model, "key", key+1, "attempt", attempt)
+				"provider", c.provider, "model", model, "key", key+1, "attempt", attempt)
 			*errs = append(*errs, fmt.Errorf("%s key %d attempt %d: %w",
 				model, key+1, attempt, err))
 			user = r.User + "\n\nПредыдущий ответ пришёл без JSON. " +
@@ -143,7 +148,8 @@ func (c *Client) tryModel(ctx context.Context, model string, key int,
 			// миллисекунду не рассосётся, а квота тратится.
 			retryKey := keyExhausted(err) && len(c.keys) > 1
 			slog.Warn("llm model failed",
-				"model", model, "key", key+1, "next_key", retryKey, "err", err)
+				"provider", c.provider, "model", model, "key", key+1,
+				"next_key", retryKey, "err", err)
 			*errs = append(*errs, fmt.Errorf("%s key %d: %w", model, key+1, err))
 			return nil, retryKey, err
 		}
@@ -169,7 +175,7 @@ func (c *Client) tryModel(ctx context.Context, model string, key int,
 	return nil, false, errors.New("invalid output")
 }
 
-// apiError — ответ OpenRouter с кодом состояния: по коду видно, виноват ключ
+// apiError — ответ провайдера с кодом состояния: по коду видно, виноват ключ
 // или сама модель.
 type apiError struct {
 	status int

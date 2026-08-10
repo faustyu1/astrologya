@@ -65,7 +65,7 @@ func TestCompleteFallsBackToNextModel(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewClient([]string{"key"}, []string{"bad/model:free", "good/model:free"}, srv.Client())
+	c := NewClient(OpenRouter, []string{"key"}, []string{"bad/model:free", "good/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	resp, err := c.Complete(context.Background(), Request{System: "s", User: "u"})
@@ -129,7 +129,7 @@ func TestCompleteRetriesWhenValidationFails(t *testing.T) {
 		return nil
 	}
 
-	c := NewClient([]string{"key"}, []string{"only/model:free"}, srv.Client())
+	c := NewClient(OpenRouter, []string{"key"}, []string{"only/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	resp, err := c.Complete(context.Background(),
@@ -183,7 +183,7 @@ func TestCompleteMovesToNextModelWhenValidationKeepsFailing(t *testing.T) {
 		return nil
 	}
 
-	c := NewClient([]string{"key"}, []string{"bad/model:free", "good/model:free"}, srv.Client())
+	c := NewClient(OpenRouter, []string{"key"}, []string{"bad/model:free", "good/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	resp, err := c.Complete(context.Background(), Request{System: "s", User: "u", Validate: mustBeOK})
@@ -205,7 +205,7 @@ func TestCompleteFailsWhenEveryModelFails(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewClient([]string{"key"}, []string{"a:free", "b:free"}, srv.Client())
+	c := NewClient(OpenRouter, []string{"key"}, []string{"a:free", "b:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	if _, err := c.Complete(context.Background(), Request{System: "s", User: "u"}); err == nil {
@@ -259,7 +259,7 @@ func TestExhaustedKeyGivesWayToTheNext(t *testing.T) {
 	})
 	defer srv.Close()
 
-	c := NewClient([]string{"spent", "fresh"}, []string{"first/model:free", "second/model:free"}, srv.Client())
+	c := NewClient(OpenRouter, []string{"spent", "fresh"}, []string{"first/model:free", "second/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	resp, err := c.Complete(context.Background(), Request{System: "s", User: "u"})
@@ -288,7 +288,7 @@ func TestTheWorkingKeyIsRemembered(t *testing.T) {
 	})
 	defer srv.Close()
 
-	c := NewClient([]string{"spent", "fresh"}, []string{"only/model:free"}, srv.Client())
+	c := NewClient(OpenRouter, []string{"spent", "fresh"}, []string{"only/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	for i := 0; i < 2; i++ {
@@ -318,7 +318,7 @@ func TestMissingModelDoesNotBurnTheOtherKeys(t *testing.T) {
 	})
 	defer srv.Close()
 
-	c := NewClient([]string{"one", "two", "three"},
+	c := NewClient(OpenRouter, []string{"one", "two", "three"},
 		[]string{"gone/model:free", "live/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
@@ -346,7 +346,7 @@ func TestEveryKeySpentMovesToTheNextModel(t *testing.T) {
 	})
 	defer srv.Close()
 
-	c := NewClient([]string{"one", "two"},
+	c := NewClient(OpenRouter, []string{"one", "two"},
 		[]string{"busy/model:free", "free/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
@@ -395,7 +395,7 @@ func TestOutputWithoutJSONIsAskedAgain(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewClient([]string{"key"}, []string{"only/model:free"}, srv.Client())
+	c := NewClient(OpenRouter, []string{"key"}, []string{"only/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	resp, err := c.Complete(context.Background(), Request{System: "s", User: "исходный запрос"})
@@ -432,7 +432,7 @@ func TestProseTwiceMovesToTheNextModel(t *testing.T) {
 	})
 	defer srv.Close()
 
-	c := NewClient([]string{"key"}, []string{"chatty/model:free", "good/model:free"}, srv.Client())
+	c := NewClient(OpenRouter, []string{"key"}, []string{"chatty/model:free", "good/model:free"}, srv.Client())
 	c.SetBaseURL(srv.URL)
 
 	resp, err := c.Complete(context.Background(), Request{System: "s", User: "u"})
