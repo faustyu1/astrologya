@@ -55,6 +55,8 @@ const (
 	transitWeekWindow  = 7 * 24 * time.Hour
 	forecastMonthDays  = 30 * 24 * time.Hour
 	questionLookWindow = 30 * 24 * time.Hour
+	goodDaysWindow     = 30 * 24 * time.Hour
+	forecastYearDays   = 365 * 24 * time.Hour
 )
 
 type Worker struct {
@@ -214,13 +216,14 @@ func (w *Worker) buildRequest(ctx context.Context, o store.Order, p Product) (co
 	case Natal:
 		return NatalRequest(facts, natal), nil
 
-	case TransitWeek, ForecastMonth, Question:
-		window := transitWeekWindow
-		if p.Code == ForecastMonth {
-			window = forecastMonthDays
-		} else if p.Code == Question {
-			window = questionLookWindow
-		}
+	case TransitWeek, ForecastMonth, Question, GoodDays, ForecastYear:
+		window := map[string]time.Duration{
+			TransitWeek:   transitWeekWindow,
+			ForecastMonth: forecastMonthDays,
+			Question:      questionLookWindow,
+			GoodDays:      goodDaysWindow,
+			ForecastYear:  forecastYearDays,
+		}[p.Code]
 
 		transits, err := w.charts.TransitsTo(natal, now, now.Add(window))
 		if err != nil {
@@ -231,6 +234,10 @@ func (w *Worker) buildRequest(ctx context.Context, o store.Order, p Product) (co
 			return TransitWeekRequest(facts, natal, transits, now, now.Add(window), w.tz), nil
 		case ForecastMonth:
 			return ForecastMonthRequest(facts, natal, transits, now, now.Add(window), w.tz), nil
+		case GoodDays:
+			return GoodDaysRequest(facts, natal, transits, now, now.Add(window), w.tz), nil
+		case ForecastYear:
+			return ForecastYearRequest(facts, natal, transits, now, now.Add(window), w.tz), nil
 		default:
 			return QuestionRequest(facts, natal, transits, o.Payload, w.tz), nil
 		}

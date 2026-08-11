@@ -33,7 +33,11 @@ func RenderDaily(s astro.Snapshot, c DailyContent, e *EmojiRenderer, botUsername
 
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "🔮 <b>%d %s · Луна в %s</b>\n\n",
+	// Заголовок и подвал держат premium-эмодзи из набора канала: астрологических
+	// в нём нет, поэтому дату помечаем календарём, а не 🔮 — иначе утренний пост
+	// выделялся обычными символами на фоне остальных.
+	fmt.Fprintf(&b, "%s <b>%d %s · Луна в %s</b>\n\n",
+		e.Render("calendar"),
 		local.Day(), monthsGenitive[local.Month()-1], moonSignPrepositional(s.Moon.Sign))
 
 	b.WriteString(html.EscapeString(c.General))

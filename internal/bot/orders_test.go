@@ -256,8 +256,10 @@ func TestResumeReturnsToTheChosenProduct(t *testing.T) {
 	if len(ui.invoices) != 1 {
 		t.Fatalf("invoices = %d, want 1", len(ui.invoices))
 	}
-	if ui.invoices[0].stars != 150 {
-		t.Errorf("stars = %d, want 150", ui.invoices[0].stars)
+	// Цену берём из каталога: пересмотр прайса не должен ронять тест потока.
+	natal, _ := orders.ByCode(orders.Natal)
+	if ui.invoices[0].stars != natal.PriceStars {
+		t.Errorf("stars = %d, want %d", ui.invoices[0].stars, natal.PriceStars)
 	}
 	if len(st.created) != 1 || st.created[0].status != "new" {
 		t.Errorf("order = %#v, want a single unpaid order", st.created)
@@ -355,8 +357,9 @@ func TestQuestionProductCollectsTheQuestionBeforeCharging(t *testing.T) {
 	if len(st.created) != 1 || st.created[0].payload != "Когда лучше менять работу?" {
 		t.Fatalf("order = %#v, want the question in the payload", st.created)
 	}
-	if len(ui.invoices) != 1 || ui.invoices[0].stars != 75 {
-		t.Errorf("invoices = %#v, want one for 75 stars", ui.invoices)
+	question, _ := orders.ByCode(orders.Question)
+	if len(ui.invoices) != 1 || ui.invoices[0].stars != question.PriceStars {
+		t.Errorf("invoices = %#v, want one for %d stars", ui.invoices, question.PriceStars)
 	}
 }
 
@@ -389,7 +392,8 @@ func TestPaymentQueuesTheOrder(t *testing.T) {
 		t.Fatalf("pre-checkout = %v, want approval", ui.preCheckout)
 	}
 
-	if err := flow.Paid(ctx, testBuyer(), payload, "charge-1", 150); err != nil {
+	paidStars, _ := orders.ByCode(orders.Natal)
+	if err := flow.Paid(ctx, testBuyer(), payload, "charge-1", paidStars.PriceStars); err != nil {
 		t.Fatalf("Paid: %v", err)
 	}
 	if st.payments != 1 {

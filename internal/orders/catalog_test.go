@@ -1,11 +1,11 @@
 package orders
 
 import (
+	"context"
 	"os"
-	"regexp"
-	"strconv"
-	"strings"
 	"testing"
+
+	"github.com/faustyu/astrologya/internal/store"
 )
 
 func TestCatalogMatchesTheSpec(t *testing.T) {
@@ -15,11 +15,13 @@ func TestCatalogMatchesTheSpec(t *testing.T) {
 		pdf     bool
 	}{
 		TransitWeek:   {0, false, false},
-		Question:      {75, false, false},
-		ForecastMonth: {100, false, false},
-		Natal:         {150, false, true},
-		Synastry:      {200, true, true},
-		SubDaily:      {250, false, false},
+		Question:      {99, false, false},
+		ForecastMonth: {179, false, false},
+		GoodDays:      {199, false, false},
+		Natal:         {249, false, true},
+		Synastry:      {299, true, true},
+		SubDaily:      {349, false, false},
+		ForecastYear:  {449, false, true},
 	}
 
 	if len(Catalog) != len(want) {
@@ -46,42 +48,57 @@ func TestCatalogMatchesTheSpec(t *testing.T) {
 	}
 }
 
-// Каталог в коде и таблица products в миграции обязаны совпадать: заказ
-// ссылается на products по внешнему ключу, расхождение всплыло бы только
-// в бою при вставке заказа.
-func TestCatalogMatchesTheMigration(t *testing.T) {
-	raw, err := os.ReadFile("../store/migrations/0003_orders.sql")
+// Каталог в коде и таблица products обязаны совпадать: заказ ссылается на
+// products внешним ключом, а цена в инвойсе берётся из кода — расхождение
+// всплыло бы в бою, на вставке заказа или на списании звёзд.
+//
+// Сверяемся с базой после всех миграций, а не с текстом одной из них: цены
+// правятся отдельной миграцией, и разбор SQL регулярками врал бы о них.
+func TestCatalogMatchesTheDatabase(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL not set; run tests inside Docker")
+	}
+
+	ctx := context.Background()
+	st, err := store.New(ctx, dsn)
 	if err != nil {
-		t.Fatalf("read migration: %v", err)
+		t.Fatalf("store: %v", err)
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
 	}
 
-	row := regexp.MustCompile(`\('([a-z_]+)',\s*'([^']*)',\s*(\d+),\s*(true|false),\s*(true|false)\)`)
-	matches := row.FindAllStringSubmatch(string(raw), -1)
-	if len(matches) != len(Catalog) {
-		t.Fatalf("migration seeds %d products, catalog has %d", len(matches), len(Catalog))
+	rows, err := st.Products(ctx)
+	if err != nil {
+		t.Fatalf("products: %v", err)
 	}
 
-	for _, m := range matches {
-		p, ok := ByCode(m[1])
+	inDB := make(map[string]store.Product, len(rows))
+	for _, r := range rows {
+		inDB[r.Code] = r
+	}
+
+	for _, p := range Catalog {
+		r, ok := inDB[p.Code]
 		if !ok {
-			t.Errorf("migration seeds %q, missing from the catalog", m[1])
+			t.Errorf("%s: в каталоге есть, в базе нет — нужна миграция", p.Code)
 			continue
 		}
-		price, err := strconv.Atoi(m[3])
-		if err != nil {
-			t.Fatalf("price %q: %v", m[3], err)
+		if r.PriceStars != p.PriceStars {
+			t.Errorf("%s: цена в базе %d, в каталоге %d", p.Code, r.PriceStars, p.PriceStars)
 		}
-		if p.PriceStars != price {
-			t.Errorf("%s: migration price %d, catalog %d", p.Code, price, p.PriceStars)
+		if r.RequiresPartner != p.RequiresPartner {
+			t.Errorf("%s: requires_partner в базе %v, в каталоге %v",
+				p.Code, r.RequiresPartner, p.RequiresPartner)
 		}
-		if got := m[4] == "true"; p.RequiresPartner != got {
-			t.Errorf("%s: migration requires_partner %v, catalog %v", p.Code, got, p.RequiresPartner)
+		if r.DeliversPDF != p.DeliversPDF {
+			t.Errorf("%s: delivers_pdf в базе %v, в каталоге %v",
+				p.Code, r.DeliversPDF, p.DeliversPDF)
 		}
-		if got := m[5] == "true"; p.DeliversPDF != got {
-			t.Errorf("%s: migration delivers_pdf %v, catalog %v", p.Code, got, p.DeliversPDF)
-		}
-		if title := strings.TrimSpace(m[2]); title == "" {
-			t.Errorf("%s: empty title in the migration", p.Code)
+		if !r.Active {
+			t.Errorf("%s: товар показывается в меню, но в базе отключён", p.Code)
 		}
 	}
 }

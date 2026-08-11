@@ -405,3 +405,42 @@ func TestBirthMomentRejectsYearOutOfRange(t *testing.T) {
 		t.Errorf("err = %v, want it to name the problem", err)
 	}
 }
+
+// У каждого товара из каталога должен быть свой сборщик запроса. Забытый
+// case в switch не виден при сборке: заказ уходит в очередь, оплачивается и
+// падает уже там, с ошибкой «no request builder».
+func TestEveryProductHasARequestBuilder(t *testing.T) {
+	chartID := int64(7)
+	partnerID := int64(8)
+
+	for _, p := range Catalog {
+		if p.Code == SubDaily {
+			// Подписка не разбор: она включает ежедневную рассылку и идёт
+			// другой веткой worker.
+			continue
+		}
+		t.Run(p.Code, func(t *testing.T) {
+			order := store.Order{ID: 1, UserID: 1, TelegramID: 555,
+				ProductCode: p.Code, Status: store.OrderPaid, ChartID: &chartID}
+			if p.RequiresPartner {
+				order.PartnerChartID = &partnerID
+			}
+			repo := &fakeRepo{
+				pending: []store.Order{order},
+				births:  map[int64]store.Birth{7: testBirth(), 8: testBirth()},
+			}
+			w := testWorker(t, repo, &fakeTexts{}, &fakeSender{}, fakeCharts{})
+
+			req, err := w.buildRequest(context.Background(), order, p)
+			if err != nil {
+				t.Fatalf("buildRequest(%s): %v", p.Code, err)
+			}
+			if req.Task == "" || req.Facts == "" {
+				t.Errorf("%s: задание и факты не должны быть пустыми", p.Code)
+			}
+			if req.Kind != p.Code {
+				t.Errorf("%s: kind = %q", p.Code, req.Kind)
+			}
+		})
+	}
+}
