@@ -15,13 +15,13 @@ func TestCatalogMatchesTheSpec(t *testing.T) {
 		pdf     bool
 	}{
 		TransitWeek:   {0, false, false},
-		Question:      {99, false, false},
-		ForecastMonth: {179, false, false},
-		GoodDays:      {199, false, false},
-		Natal:         {249, false, true},
-		Synastry:      {299, true, true},
-		SubDaily:      {349, false, false},
-		ForecastYear:  {449, false, true},
+		Question:      {349, false, false},
+		ForecastMonth: {599, false, false},
+		GoodDays:      {649, false, false},
+		SubDaily:      {990, false, false},
+		Natal:         {1490, false, true},
+		Synastry:      {1990, true, true},
+		ForecastYear:  {2490, false, true},
 	}
 
 	if len(Catalog) != len(want) {
@@ -113,6 +113,18 @@ func TestOnlyTransitWeekIsFree(t *testing.T) {
 	for _, p := range Catalog {
 		if p.IsFree() != (p.Code == TransitWeek) {
 			t.Errorf("%s: IsFree = %v", p.Code, p.IsFree())
+		}
+	}
+}
+
+// Меню читается сверху вниз, поэтому лестница цен не должна проваливаться:
+// товар дешевле предыдущего сбивает выбор.
+func TestCatalogPricesOnlyGoUp(t *testing.T) {
+	for i := 1; i < len(Catalog); i++ {
+		if Catalog[i].PriceStars <= Catalog[i-1].PriceStars {
+			t.Errorf("%s (%d ⭐) идёт после %s (%d ⭐)",
+				Catalog[i].Code, Catalog[i].PriceStars,
+				Catalog[i-1].Code, Catalog[i-1].PriceStars)
 		}
 	}
 }
