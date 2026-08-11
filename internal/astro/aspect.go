@@ -111,11 +111,26 @@ const maxCrossingJump = 30.0
 // Асимметричные аспекты достигаются двумя способами (+90° и −90°),
 // поэтому целей две.
 func (e *Ephemeris) ExactAspectTime(a, b Body, k AspectKind, from, to time.Time) (time.Time, bool, error) {
+	return e.exactAspectTime(a, b, k, from, to, false)
+}
+
+// LastExactAspectTime возвращает последний момент точности аспекта в окне.
+//
+// Отдельная функция нужна Луне без курса: там важен именно последний аспект
+// перед сменой знака, а ExactAspectTime останавливается на первом. Разница
+// не косметическая — на первом попадании период «без курса» растягивался до
+// сорока часов вместо настоящих трёх.
+func (e *Ephemeris) LastExactAspectTime(a, b Body, k AspectKind, from, to time.Time) (time.Time, bool, error) {
+	return e.exactAspectTime(a, b, k, from, to, true)
+}
+
+func (e *Ephemeris) exactAspectTime(a, b Body, k AspectKind, from, to time.Time, last bool) (time.Time, bool, error) {
 	targets := []float64{k.Angle()}
 	if k != Conjunction && k != Opposition {
 		targets = append(targets, -k.Angle())
 	}
 
+	var found time.Time
 	for _, target := range targets {
 		f := func(t time.Time) (float64, error) {
 			pa, err := e.Position(t, a)
@@ -150,10 +165,18 @@ func (e *Ephemeris) ExactAspectTime(a, b Body, k AspectKind, from, to time.Time)
 				if err != nil {
 					return time.Time{}, false, err
 				}
-				return exact, true, nil
+				if !last {
+					return exact, true, nil
+				}
+				if exact.After(found) {
+					found = exact
+				}
 			}
 			lo, loVal = hi, hiVal
 		}
+	}
+	if last && !found.IsZero() {
+		return found, true, nil
 	}
 	return time.Time{}, false, nil
 }

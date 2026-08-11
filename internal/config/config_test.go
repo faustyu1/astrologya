@@ -8,6 +8,7 @@ import (
 )
 
 func TestLoadRequiresToken(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "")
 	t.Setenv("TELEGRAM_CHANNEL", "@astrologyanescam")
 	t.Setenv("OPENROUTER_API_KEY", "k")
@@ -19,12 +20,15 @@ func TestLoadRequiresToken(t *testing.T) {
 }
 
 func TestLoadParsesModelsAndDefaults(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
 	t.Setenv("TELEGRAM_CHANNEL", "@astrologyanescam")
 	t.Setenv("OPENROUTER_API_KEY", "k")
 	t.Setenv("OPENROUTER_MODELS", "a/b:free, c/d:free")
 	t.Setenv("DATABASE_URL", "postgres://x")
 	t.Setenv("ADMIN_TELEGRAM_ID", "1415937101")
+	// Проверяем именно дефолт, поэтому гасим значение из .env контейнера.
+	t.Setenv("OPENROUTER_DAILY_LIMIT", "")
 
 	c, err := Load()
 	if err != nil {
@@ -46,6 +50,7 @@ func TestLoadParsesModelsAndDefaults(t *testing.T) {
 
 func TestLoadTimeoutDefaultAndOverride(t *testing.T) {
 	setRequired := func(t *testing.T) {
+		t.Setenv("LLM_PROVIDER", "")
 		t.Setenv("TELEGRAM_BOT_TOKEN", "t")
 		t.Setenv("TELEGRAM_CHANNEL", "@c")
 		t.Setenv("OPENROUTER_API_KEY", "k")
@@ -86,6 +91,7 @@ func TestLoadTimeoutDefaultAndOverride(t *testing.T) {
 }
 
 func TestLoadSkyAndEveningDefaults(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
 	t.Setenv("TELEGRAM_CHANNEL", "@c")
 	t.Setenv("OPENROUTER_API_KEY", "k")
@@ -109,6 +115,7 @@ func TestLoadSkyAndEveningDefaults(t *testing.T) {
 }
 
 func TestLoadSkyAndEveningOverride(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
 	t.Setenv("TELEGRAM_CHANNEL", "@c")
 	t.Setenv("OPENROUTER_API_KEY", "k")
@@ -136,6 +143,7 @@ func TestLoadSkyAndEveningOverride(t *testing.T) {
 // Ключей может быть несколько через запятую: у бесплатных моделей суточный
 // лимит считается на ключ.
 func TestLoadParsesSeveralAPIKeys(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
 	t.Setenv("TELEGRAM_CHANNEL", "@c")
 	t.Setenv("OPENROUTER_API_KEY", "sk-one, sk-two ,")
@@ -226,13 +234,14 @@ func TestLoadRejectsUnknownProvider(t *testing.T) {
 // задаёт сам.
 func setBase(t *testing.T) {
 	t.Helper()
+	t.Setenv("LLM_PROVIDER", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
 	t.Setenv("TELEGRAM_CHANNEL", "@c")
 	t.Setenv("DATABASE_URL", "postgres://x")
-	t.Setenv("LLM_PROVIDER", "")
 }
 
 func TestLoadRequiresAtLeastOneAPIKey(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "t")
 	t.Setenv("TELEGRAM_CHANNEL", "@c")
 	t.Setenv("OPENROUTER_API_KEY", " , ")

@@ -2,6 +2,24 @@ package astro
 
 import "time"
 
+// DayStart — местная полночь суток, к которым относится момент t.
+//
+// Truncate(24h) здесь не годится: он режет по абсолютному времени, то есть
+// по UTC. Для Москвы это давало сутки с 03:00 до 03:00 и полдень в 15:00 —
+// небо считалось не на те часы, а PREVIEW_DATE с полуночной датой уезжал на
+// сутки назад.
+func DayStart(t time.Time, loc Location) time.Time {
+	d := t.In(loc.TZ)
+	return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc.TZ)
+}
+
+// DayEnd — местная полночь следующих суток. Считается календарно, а не
+// прибавлением 24 часов: в сутки с переводом стрелок их 23 или 25.
+func DayEnd(dayStart time.Time, loc Location) time.Time {
+	d := dayStart.In(loc.TZ)
+	return time.Date(d.Year(), d.Month(), d.Day()+1, 0, 0, 0, 0, loc.TZ)
+}
+
 // Snapshot — полный набор вычисленных фактов о небе за сутки.
 // Именно он сериализуется в промпт, поэтому LLM не изобретает астрономию.
 type Snapshot struct {
@@ -17,9 +35,9 @@ type Snapshot struct {
 // DailySnapshot считает положение неба на полдень указанных суток и
 // проставляет время точных аспектов, попадающих внутрь этих суток.
 func (e *Ephemeris) DailySnapshot(date time.Time, loc Location) (Snapshot, error) {
-	dayStart := date.Truncate(24 * time.Hour)
+	dayStart := DayStart(date, loc)
 	noon := dayStart.Add(12 * time.Hour)
-	dayEnd := dayStart.Add(24 * time.Hour)
+	dayEnd := DayEnd(dayStart, loc)
 
 	bodies, err := e.Positions(noon, AllBodies...)
 	if err != nil {

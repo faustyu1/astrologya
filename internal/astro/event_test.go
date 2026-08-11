@@ -134,3 +134,42 @@ func TestEventOfDayVoidOfCourse(t *testing.T) {
 		t.Error("description must state the VoC window")
 	}
 }
+
+// Период без курса есть перед каждой сменой знака. Событием дня он становится,
+// только когда приходится на сами сутки: иначе Луна без курса оказывалась
+// главной новостью двенадцати дней из четырнадцати.
+func TestEventOfDayIgnoresVoidOfCourseOutsideTheDay(t *testing.T) {
+	// Сутки снапшота — 8 августа по Москве; период целиком приходится на 9-е.
+	from := time.Date(2026, 8, 9, 5, 0, 0, 0, Moscow.TZ)
+	to := time.Date(2026, 8, 9, 11, 30, 0, 0, Moscow.TZ)
+	s := snapWith([]Aspect{
+		{A: Moon, B: Mars, Kind: Square, Orb: 0.3, Applying: true, Exact: exact(14, 0)},
+	}, MoonInfo{
+		Sign:         Capricorn,
+		LunarDay:     22,
+		IngressAt:    to,
+		VoidOfCourse: &TimeRange{From: from, To: to},
+	})
+
+	if ev := EventOfDay(s); ev.Kind != EventAspect {
+		t.Errorf("kind = %q, want the aspect of the day", ev.Kind)
+	}
+}
+
+// Короткий хвост в конце суток тоже не новость дня.
+func TestEventOfDayIgnoresShortVoidOfCourse(t *testing.T) {
+	from := time.Date(2026, 8, 8, 22, 0, 0, 0, Moscow.TZ)
+	to := time.Date(2026, 8, 9, 9, 0, 0, 0, Moscow.TZ)
+	s := snapWith([]Aspect{
+		{A: Moon, B: Mars, Kind: Square, Orb: 0.3, Applying: true, Exact: exact(14, 0)},
+	}, MoonInfo{
+		Sign:         Capricorn,
+		LunarDay:     22,
+		IngressAt:    to,
+		VoidOfCourse: &TimeRange{From: from, To: to},
+	})
+
+	if ev := EventOfDay(s); ev.Kind != EventAspect {
+		t.Errorf("kind = %q, want the aspect of the day", ev.Kind)
+	}
+}

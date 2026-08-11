@@ -40,14 +40,14 @@ type SkyEvent struct {
 // Намеренно без модели: сюда не должны попадать аспекты дальних планет,
 // которые держатся месяцами и событием суток не являются.
 func EventOfDay(s Snapshot) SkyEvent {
-	dayStart := s.Date.Truncate(24 * time.Hour)
-	dayEnd := dayStart.Add(24 * time.Hour)
+	dayStart := DayStart(s.Date, Moscow)
+	dayEnd := DayEnd(dayStart, Moscow)
 
 	if ev, ok := lunarPhaseEvent(s); ok {
 		return ev
 	}
 
-	if ev, ok := voidOfCourseEvent(s); ok {
+	if ev, ok := voidOfCourseEvent(s, dayStart, dayEnd); ok {
 		return ev
 	}
 
@@ -137,22 +137,27 @@ func tightestAspectEvent(s Snapshot) (SkyEvent, bool) {
 	return SkyEvent{Kind: EventAspect, Title: title, Description: desc, At: &at}, true
 }
 
-// voidOfCourseEvent описывает Луну без курса, если период длинный.
-// Короткие окна (меньше двух часов) событием не считаем.
-func voidOfCourseEvent(s Snapshot) (SkyEvent, bool) {
+// vocMinToday — сколько времени «без курса» должно прийтись на сами сутки,
+// чтобы это стало событием дня.
+//
+// Период без курса есть перед каждой сменой знака, поэтому мерить его полную
+// длину бессмысленно: с порогом в два часа Луна без курса оказывалась
+// событием двенадцати дней из четырнадцати, в том числе когда весь период
+// приходился на завтра. Считаем только пересечение с сутками и просим
+// половину рабочего дня.
+const vocMinToday = 6 * time.Hour
+
+// voidOfCourseEvent описывает Луну без курса, если она занимает заметную
+// часть именно этих суток.
+func voidOfCourseEvent(s Snapshot, dayStart, dayEnd time.Time) (SkyEvent, bool) {
 	v := s.Moon.VoidOfCourse
-	if v == nil {
+	if v == nil || v.Overlap(dayStart, dayEnd) < vocMinToday {
 		return SkyEvent{}, false
 	}
-	if v.To.Sub(v.From) < 2*time.Hour {
-		return SkyEvent{}, false
-	}
-	desc := fmt.Sprintf("Луна без курса: с %s до %s.",
-		v.From.In(Moscow.TZ).Format("15:04"), v.To.In(Moscow.TZ).Format("15:04"))
 	return SkyEvent{
 		Kind:        EventVoidOfCourse,
 		Title:       "Луна без курса",
-		Description: desc,
+		Description: "Луна без курса " + DescribeRange(*v, dayStart, Moscow) + ".",
 		At:          &v.From,
 	}, true
 }

@@ -192,7 +192,7 @@ func (e *Ephemeris) voidOfCourse(t, ingress time.Time) (*TimeRange, error) {
 
 	for _, b := range vocAspectBodies {
 		for _, k := range AllAspectKinds {
-			exact, ok, err := e.ExactAspectTime(Moon, b, k, from, ingress)
+			exact, ok, err := e.LastExactAspectTime(Moon, b, k, from, ingress)
 			if err != nil {
 				return nil, err
 			}
