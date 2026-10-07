@@ -97,15 +97,12 @@ func run() error {
 	emoji := render.NewEmojiRenderer(cfg.PremiumEmoji)
 	sender := bot.NewTelegramSender(tgBot).WithPremium(emoji, alert)
 
-	// Внешние источники sky-поста. Без ключа NASA картинки не будет, но пост
-	// выйдет — APOD в пайплайне опционален.
-	apod := external.NewAPODClient(cfg.NASAAPIKey, nil)
-	var sources bot.SkySources
-	if cfg.NASAAPIKey != "" {
-		sources = &liveSkySources{
-			apod: apod,
-			kp:   external.NewKPClient(nil),
-		}
+	// Внешние источники sky-поста. Если NASA или NOAA не ответят, пост
+	// всё равно выйдет — APOD и Kp в пайплайне опциональны.
+	apod := external.NewAPODClient(nil)
+	sources := &liveSkySources{
+		apod: apod,
+		kp:   external.NewKPClient(nil),
 	}
 
 	publisher := bot.NewPublisher(

@@ -97,7 +97,6 @@ func TestLoadSkyAndEveningDefaults(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "k")
 	t.Setenv("OPENROUTER_MODELS", "m")
 	t.Setenv("DATABASE_URL", "postgres://x")
-	t.Setenv("NASA_API_KEY", "")
 
 	c, err := Load()
 	if err != nil {
@@ -108,9 +107,6 @@ func TestLoadSkyAndEveningDefaults(t *testing.T) {
 	}
 	if c.PostTimeEvening != "20:00" {
 		t.Errorf("evening time = %q, want default 20:00", c.PostTimeEvening)
-	}
-	if c.NASAAPIKey != "" {
-		t.Errorf("NASA key = %q, want empty by default", c.NASAAPIKey)
 	}
 }
 
@@ -123,7 +119,6 @@ func TestLoadSkyAndEveningOverride(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://x")
 	t.Setenv("POST_TIME_SKY", "13:30")
 	t.Setenv("POST_TIME_EVENING", "21:15")
-	t.Setenv("NASA_API_KEY", "nasa-key")
 
 	c, err := Load()
 	if err != nil {
@@ -134,9 +129,6 @@ func TestLoadSkyAndEveningOverride(t *testing.T) {
 	}
 	if c.PostTimeEvening != "21:15" {
 		t.Errorf("evening time = %q, want 21:15", c.PostTimeEvening)
-	}
-	if c.NASAAPIKey != "nasa-key" {
-		t.Errorf("NASA key = %q, want nasa-key", c.NASAAPIKey)
 	}
 }
 
