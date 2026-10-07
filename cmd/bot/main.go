@@ -99,10 +99,11 @@ func run() error {
 
 	// Внешние источники sky-поста. Без ключа NASA картинки не будет, но пост
 	// выйдет — APOD в пайплайне опционален.
+	apod := external.NewAPODClient(cfg.NASAAPIKey, nil)
 	var sources bot.SkySources
 	if cfg.NASAAPIKey != "" {
 		sources = &liveSkySources{
-			apod: external.NewAPODClient(cfg.NASAAPIKey, nil),
+			apod: apod,
 			kp:   external.NewKPClient(nil),
 		}
 	}
@@ -158,7 +159,8 @@ func run() error {
 		cfg.TelegramChannel, cfg.TelegramBotUsername, flow.CatalogScreen)
 	owner := admin.New(cfg.AdminTelegramID, cfg.TelegramChannel, st, publisher, sender,
 		bot.NewMemberCounter(tgBot), cfg.OpenRouterDailyLimit, astro.Moscow.TZ).
-		WithScreens(ui, ui, cfg.TelegramBotUsername)
+		WithScreens(ui, ui, cfg.TelegramBotUsername).
+		WithAPOD(apod, sender)
 
 	handler := bot.NewHandler(tgBot, sender, ui, menu, fsm, storeAdapter, flow).WithAdmin(owner)
 	if err := handler.SetupCommands(ctx); err != nil {
