@@ -54,7 +54,7 @@
 
 #### APOD
 
-API: `https://api.nasa.gov/planetary/apod?api_key=KEY&date=YYYY-MM-DD`. Ответ — JSON с `url`, `title`, `explanation`, `media_type`. `media_type` бывает `image` и `video`; постим только картинку, поэтому `Video` помечается отдельно — рендерер решает.
+API: `https://science.nasa.gov/apod?api_key=KEY&date=YYYY-MM-DD`. Ответ — JSON с `url`, `title`, `explanation`, `media_type`. `media_type` бывает `image` и `video`; постим только картинку, поэтому `Video` помечается отдельно — рендерер решает.
 
 - [x] **Step 1: падающий тест** — `httptest.Server` отдаёт валидный JSON, клиент разбирает поля; второй кейс — не-200 и мусор в теле.
 - [x] **Step 2: реализация** — GET с `api_key` и `date`, разбор JSON, таймаут по умолчанию 30s.

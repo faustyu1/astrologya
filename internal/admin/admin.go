@@ -94,6 +94,10 @@ type Admin struct {
 	// Апдейты разбираются по одному, поэтому синхронизация не нужна.
 	awaiting string
 	draft    string
+
+	// /nasa: проверка картинки дня. Без неё команда отвечает, что не подключено.
+	apod   APODSource
+	photos PhotoSender
 }
 
 func New(adminID int64, channel string, repo Repo, posts Posts, sender Sender,
@@ -148,6 +152,8 @@ func (a *Admin) Handle(ctx context.Context, tgID, chatID int64, text string) boo
 		a.reply(ctx, chatID, a.unban(ctx, args))
 	case "/broadcast":
 		a.reply(ctx, chatID, a.broadcast(ctx, text))
+	case "/nasa":
+		a.nasa(ctx, chatID)
 	case "/admin":
 		a.openMain(ctx, chatID)
 	default:
@@ -174,7 +180,8 @@ const adminHelp = "<b>Команды</b>\n" +
 	"/regen daily|sky|evening [ДД.ММ.ГГГГ]\n" +
 	"/ban &lt;tg_id&gt; [причина]\n" +
 	"/unban &lt;tg_id&gt;\n" +
-	"/broadcast &lt;текст&gt;"
+	"/broadcast &lt;текст&gt;\n" +
+	"/nasa — картинка дня NASA за сегодня"
 
 func (a *Admin) stats(ctx context.Context) string {
 	day := a.now().In(a.tz).Truncate(24 * time.Hour)

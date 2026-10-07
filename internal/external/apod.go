@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const apodBaseURL = "https://api.nasa.gov/planetary/apod"
+const apodBaseURL = "https://science.nasa.gov/apod"
 
 // APOD — Astronomy Picture of the Day. media_type бывает image и video:
 // постим только картинку, поэтому video не отбрасываем на уровне парсера —
