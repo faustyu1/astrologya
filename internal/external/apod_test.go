@@ -8,45 +8,51 @@ import (
 	"time"
 )
 
-func TestAPODParsesValidResponse(t *testing.T) {
+const apodPage = `<!doctype html><html><head>
+<title>Галактика в Деве - NASA Science</title>
+<meta property="og:type" content="article" />
+<meta property="og:title" content="Галактика в Деве &amp; соседи - NASA Science" />
+<meta content="/wp-content/uploads/2026/10/galaxy.jpg" property="og:image" />
+<meta property="og:description" content="Красивая картинка." />
+<meta property="article:published_time" content="2026-10-07T04:00:00+00:00" />
+</head><body><img src="/other.png"></body></html>`
+
+func serve(t *testing.T, status int, body string) *APODClient {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.URL.Query().Get("api_key"); got != "test-key" {
-			t.Errorf("api_key = %q, want test-key", got)
-		}
-		if got := r.URL.Query().Get("date"); got != "2026-08-08" {
-			t.Errorf("date = %q, want 2026-08-08", got)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"date":"2026-08-08","title":"Галактика","explanation":"Красивая картинка.","url":"https://example.org/apod.jpg","media_type":"image"}`))
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+		w.Write([]byte(body))
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	c := NewAPODClient(srv.Client())
+	c.SetBaseURL(srv.URL + "/apod/")
+	return c
+}
 
-	c := NewAPODClient("test-key", srv.Client())
-	c.SetBaseURL(srv.URL)
+func TestAPODParsesPage(t *testing.T) {
+	c := serve(t, http.StatusOK, apodPage)
 
-	got, err := c.ForDate(context.Background(), time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC))
+	got, err := c.ForDate(context.Background(), time.Now())
 	if err != nil {
 		t.Fatalf("ForDate: %v", err)
 	}
-	if got.Title != "Галактика" || got.URL != "https://example.org/apod.jpg" {
-		t.Errorf("APOD = %#v", got)
+	if got.Title != "Галактика в Деве & соседи" {
+		t.Errorf("title = %q", got.Title)
 	}
-	if got.MediaType != "image" {
-		t.Errorf("media_type = %q, want image", got.MediaType)
+	if got.URL == "" || got.URL[:4] != "http" || got.URL[len(got.URL)-10:] != "galaxy.jpg" {
+		t.Errorf("url = %q, want absolute og:image", got.URL)
+	}
+	if got.MediaType != "image" || got.Date != "2026-10-07" || got.Explanation != "Красивая картинка." {
+		t.Errorf("APOD = %#v", got)
 	}
 }
 
 func TestAPODVideoIsStillParsed(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"date":"2026-08-08","title":"Видео","explanation":"","url":"https://youtu.be/abc","media_type":"video"}`))
-	}))
-	defer srv.Close()
+	c := serve(t, http.StatusOK, `<meta property="og:image" content="https://x/thumb.jpg">
+<meta property="og:video" content="https://youtu.be/abc"><meta property="og:title" content="Видео">`)
 
-	c := NewAPODClient("k", srv.Client())
-	c.SetBaseURL(srv.URL)
-
-	got, err := c.ForDate(context.Background(), time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC))
+	got, err := c.ForDate(context.Background(), time.Now())
 	if err != nil {
 		t.Fatalf("ForDate: %v", err)
 	}
@@ -56,30 +62,17 @@ func TestAPODVideoIsStillParsed(t *testing.T) {
 }
 
 func TestAPODHandlesHTTPError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "rate limit", http.StatusTooManyRequests)
-	}))
-	defer srv.Close()
-
-	c := NewAPODClient("k", srv.Client())
-	c.SetBaseURL(srv.URL)
+	c := serve(t, http.StatusTooManyRequests, "rate limit")
 
 	if _, err := c.ForDate(context.Background(), time.Now()); err == nil {
 		t.Fatal("expected an error on non-200 response")
 	}
 }
 
-func TestAPODHandlesGarbageBody(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`not json`))
-	}))
-	defer srv.Close()
-
-	c := NewAPODClient("k", srv.Client())
-	c.SetBaseURL(srv.URL)
+func TestAPODHandlesPageWithoutImage(t *testing.T) {
+	c := serve(t, http.StatusOK, `<html><head><title>Пусто</title></head></html>`)
 
 	if _, err := c.ForDate(context.Background(), time.Now()); err == nil {
-		t.Fatal("expected an error on garbage body")
+		t.Fatal("expected an error when the page has no og:image")
 	}
 }
