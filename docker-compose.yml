@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: astro
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-astro}
@@ -16,6 +17,7 @@ services:
       retries: 10
 
   dev:
+    profiles: ["dev"]
     build: {context: ., target: dev}
     env_file: [.env]
     environment:
@@ -33,7 +35,7 @@ services:
     command: ["sleep", "infinity"]
 
   bot:
-    build: {context: ., target: runtime}
+    image: ghcr.io/faustyu1/astrologya:latest
     env_file: [.env]
     environment:
       DATABASE_URL: postgres://astro:${POSTGRES_PASSWORD:-astro}@postgres:5432/astro?sslmode=disable
